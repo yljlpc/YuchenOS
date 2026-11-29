@@ -28,8 +28,9 @@ fi
 
 # 校验 token 可用 + 有写权限
 echo "=== 校验 token ==="
-read -r LOGIN < <(curl -s -H "Authorization: token $TOKEN" https://api.github.com/user \
-  | python3 -c "import sys,json;d=json.load(sys.stdin);print(d.get('login',''))" 2>/dev/null || echo "")
+# 注意：不用进程替换（< <(...)），部分环境无 /dev/fd 支持；普通管道即可
+LOGIN="$(curl -s -H "Authorization: token $TOKEN" https://api.github.com/user \
+  | python3 -c "import sys,json;d=json.load(sys.stdin);print(d.get('login',''))" 2>/dev/null || echo "")"
 if [ -z "$LOGIN" ]; then
   echo "✗ token 无效（401 Bad credentials）。请检查。"
   exit 2
