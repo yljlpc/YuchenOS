@@ -1,2 +1,3 @@
 __pycache__/
 *.pyc
+installer-vm/target_disk.img
