@@ -910,3 +910,4 @@ See 'systemctl status systemd-logind.service' for details.
 [[0;1;31mFAILED[0m] Failed to start [0;1;39myuchen-semantics-p…[0mn trixie root (COW/cgroup/vma/ABI).
 See 'systemctl status yuchen-semantics-probe.service' for details.
 [  191.034383] clocksource: Watchdog remote CPU 1 read timed out
+[  332.765866] kworker/u8:3 (49) used greatest stack depth: 12256 bytes left
