@@ -55,12 +55,13 @@ class Disk:
     mountpoints: list = field(default_factory=list)
     is_system_disk: bool = False          # 护栏: 系统盘禁止写入
     is_media_disk: bool = False           # 护栏: 安装介质盘
+    is_in_use: bool = False               # 护栏: 盘上有活动挂载点（非系统盘）
     guardrail: str = ""                   # 命中护栏的原因（供 UI 展示）
     partitions: list = field(default_factory=list)
 
     def usable(self) -> bool:
         """是否允许作为安装目标（未被护栏拦截）。"""
-        return not (self.is_system_disk or self.is_media_disk)
+        return not (self.is_system_disk or self.is_media_disk or self.is_in_use)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -192,12 +193,20 @@ def detect() -> list[Disk]:
             d.guardrail = (
                 f"系统盘（挂载了 {'、'.join(hit) or '/'}），禁止写入"
             )
-        # Ventoy 介质识别：可移动 + 有 ventoy/vtoy 挂载点
+        # Ventoy 介质识别：挂载点含 ventoy/vtoy 即为介质。
+        # 注意：Ventoy 数据盘常为 SATA 内置盘（removable=0），
+        # 不能以 is_removable 作门控，否则 465G 的数据盘会被误判可写。
         ventoy_mp = [mp for mp in d.mountpoints
                      if "ventoy" in mp.lower() or "vtoy" in mp.lower()]
-        if d.is_removable and ventoy_mp:
+        if ventoy_mp:
             d.is_media_disk = True
             d.guardrail = d.guardrail or "安装介质（Ventoy），禁止写入"
+        # In-use 识别：非系统盘且非介质盘，但仍有活动挂载点 → 禁止写入。
+        # 兜底防护，防止未识别的介质类型被误当目标盘。
+        if not d.is_system_disk and not d.is_media_disk and d.mountpoints:
+            d.is_in_use = True
+            d.guardrail = (d.guardrail or
+                f"盘上有活动挂载点（{', '.join(d.mountpoints)}），禁止写入")
     return disks
 
 

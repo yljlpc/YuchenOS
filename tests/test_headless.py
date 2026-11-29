@@ -9,6 +9,17 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from core import wizard, hardware, partitioning, install
 
 
+def _writable_test_disks() -> list:
+    """构造一块合成可写盘（无护栏），供分区规划/向导流程测试。
+
+    真实环境 3 块盘均被护栏拦截（本机无空闲目标盘），这是正确行为。
+    为验证分区/安装规划逻辑，注入一块合成可写盘 sdz。
+    """
+    d = hardware.Disk(name="sdz", size_bytes=465 * 1024 ** 3)
+    d.partitions = []
+    return [d]
+
+
 def detect_and_guard() -> None:
     disks = hardware.detect()
     print(f"[1] 探测到 {len(disks)} 块整盘:")
@@ -20,6 +31,11 @@ def detect_and_guard() -> None:
     assert sys_root, "应至少识别出 1 块系统盘"
     assert not sys_root.usable(), "系统盘必须被护栏拦截"
     print(f"    ✓ 系统盘 {sys_root.name} 被护栏正确拦截")
+    # 新增：介质/in-use 护栏也必须生效（Ventoy 数据盘、带挂载的盘都拦截）
+    for d in disks:
+        if d.is_media_disk or d.is_in_use:
+            assert not d.usable(), f"{d.name} 被护栏标记却仍判定可写"
+            print(f"    ✓ {d.name} 被护栏正确拦截（{d.guardrail}）")
 
 
 def partition_guard() -> None:
@@ -31,24 +47,19 @@ def partition_guard() -> None:
         raise AssertionError("对系统盘建计划不应成功")
     except PermissionError as e:
         print(f"[2] ✓ 分区护栏拦截系统盘 {sys_disk}: {e}")
-    # 对可写盘（若有）dry-run 成功
-    usable = [d for d in disks if d.usable()]
-    if usable:
-        p = partitioning.make_plan(usable[0].name, disks, dry_run=True)
-        partitioning.execute(p)
-        print(f"[3] ✓ {usable[0].name} dry-run 计划生成 {len(p.actions)} 个动作")
-        for line in p.log:
-            print(f"      {line}")
+    # 对可写盘 dry-run 成功（用合成可写盘，避免依赖真实硬件）
+    disks = disks + _writable_test_disks()
+    p = partitioning.make_plan("sdz", disks, dry_run=True)
+    partitioning.execute(p)
+    print(f"[3] ✓ sdz dry-run 计划生成 {len(p.actions)} 个动作")
+    for line in p.log:
+        print(f"      {line}")
 
 
 def partition_features() -> None:
-    """测试新特性：swap 分区、home 分离、btrfs 文件系统"""
-    disks = hardware.detect()
-    usable = [d for d in disks if d.usable()]
-    if not usable:
-        print("[3] ⚠ 无可用磁盘，跳过新特性测试")
-        return
-    disk = usable[0].name
+    """测试新特性：swap 分区、home 分离、btrfs 文件系统（用合成可写盘 sdz）。"""
+    disks = _writable_test_disks()
+    disk = "sdz"
     # wipe + swap
     p1 = partitioning.make_plan(disk, disks, layout="wipe", swap_size="4G")
     labels1 = [a.get("label") for a in p1.actions if a.get("label")]
@@ -79,9 +90,9 @@ def partition_features() -> None:
 def wizard_flow() -> None:
     w = wizard.Wizard(target_disk="", allow_write=False)
     w._refresh()
-    usable = w.usable_disks()
-    if usable:
-        w.target_disk = usable[0].name
+    # 注入合成可写盘做流程验证（真实盘均被护栏拦截，属正确行为）
+    w.disks = w.disks + _writable_test_disks()
+    w.target_disk = "sdz"
     w.source_rootfs = "/yuchen/rootfs.img"
     # 推进到 INSTALL（共 STAGES 长度-1 步）
     assert w.stage == "WELCOME"

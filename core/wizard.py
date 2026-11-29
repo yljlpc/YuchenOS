@@ -52,7 +52,9 @@ class Wizard:
 
     # ---- 导航 ----
     def next(self) -> str:
-        self._refresh()
+        # 纯导航：不做硬件重扫（避免每次"下一步"都重新 detect，
+        # 也避免冲掉会话内已建立/注入的 disks 状态）。
+        # 硬件刷新由 GUI 在进入磁盘相关页面时显式调用 _refresh()。
         if self.validate():
             idx = STAGES.index(self.stage)
             self.stage = STAGES[min(idx + 1, len(STAGES) - 1)]

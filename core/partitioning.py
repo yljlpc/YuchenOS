@@ -93,9 +93,9 @@ def make_plan(disk_name: str, disks: list[hardware.Disk],
     )
 
     if layout == "wipe":
-        _build_wipe(plan, disk_name)
+        _build_wipe(plan, disk_name, d.size_bytes)
     elif layout == "hbsplit":
-        _build_hbsplit(plan, disk_name)
+        _build_hbsplit(plan, disk_name, d.size_bytes)
     else:  # custom
         for par in d.partitions:
             plan.mount_table.setdefault(par.name, "")
@@ -143,13 +143,13 @@ def _add_efi_action(plan: PartitionPlan, disk_name: str) -> int:
     return 2
 
 
-def _build_wipe(plan: PartitionPlan, disk_name: str) -> None:
+def _build_wipe(plan: PartitionPlan, disk_name: str, disk_bytes: int = 0) -> None:
     """wipe 布局：EFI + root (+ 可选 swap)。"""
     plan.actions.append({"op": "wipe", "disk": disk_name})
     next_idx = _add_efi_action(plan, disk_name)
 
     # 可选 swap
-    swap_end = _parse_swap(plan.swap_size, 0)
+    swap_end = _parse_swap(plan.swap_size, disk_bytes)
     root_start = f"{plan.efi_size_mb + 1}M"
     if swap_end:
         # swap 放根之后：root <root_start> <swap_end_of_root>, swap <start_of_swap> 100%
@@ -174,7 +174,7 @@ def _build_wipe(plan: PartitionPlan, disk_name: str) -> None:
         plan.mount_table[f"{disk_name}{next_idx}"] = "/"
 
 
-def _build_hbsplit(plan: PartitionPlan, disk_name: str) -> None:
+def _build_hbsplit(plan: PartitionPlan, disk_name: str, disk_bytes: int = 0) -> None:
     """hbsplit 布局：EFI + root(N%) + home(剩余) (+ 可选 swap)。
 
     parted 分区顺序很重要：先定义的分区在磁盘前端，后定义的在后端。
@@ -187,7 +187,7 @@ def _build_hbsplit(plan: PartitionPlan, disk_name: str) -> None:
     root_end_spec = f"{pct}%"
 
     # 无 swap：EFI | root(1..pct%) | home(pct%..100%)
-    swap_end = _parse_swap(plan.swap_size, 0)
+    swap_end = _parse_swap(plan.swap_size, disk_bytes)
     if not swap_end:
         # 简单布局：root 占前 pct%，home 占后 (100-pct)%
         plan.actions.append({
