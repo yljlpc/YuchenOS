@@ -16,7 +16,7 @@
 set -euo pipefail
 
 TOKEN="${1:-${GH_TOKEN:-}}"
-REPO="yljlpc/YuchenOS-"
+REPO="yljlpc/YuchenOS"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 INSTALLER_DIR="$HERE"
 CI_DIR="$(cd "$HERE/.." && pwd)/yuchenos-ci"
