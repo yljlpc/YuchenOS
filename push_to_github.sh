@@ -2,17 +2,23 @@
 # push_to_github.sh — 一键推送 YuchenOS 两个本地仓到 GitHub
 # ============================================================
 # 背景：
-#   token eddD 能通过 API 读（公开仓库），但 git push 一律 403 →
-#   该 PAT 缺 repo 写 scope。需换成带 "Contents: read and write"
-#   （fine-grained）或 repo scope（classic）的新 token。
+#   目标仓 yljlpc/YuchenOS（公开仓）。旧仓名 YuchenOS- 已失效。
+#
+# token 要求（实测踩坑）：
+#   - Contents: read & write（fine-grained）或 repo（classic）—— 否则 push 403
+#     ⚠️ 别信 REST API 的 permissions.push: True，那是账户级（owner 恒 true），
+#        不代表 token 自身的细粒度 scope；git push 403 才是真相。
+#   - 若要推 .github/workflows/ 下的文件，还需 workflow scope（classic）
+#     或 Workflows: Read and write（fine-grained），否则 GitHub 拒推该路径。
+#     当前 ci 仓的 workflow 因此暂存于 ci/workflows/，见该目录 README.md。
+#
+# 推送布局（两仓历史独立，避免互相污染）：
+#   yuchenos-installer → main（远端为空仓，force 安全）
+#   yuchenos-ci        → ci（新分支，无冲突）
 #
 # 用法（token 走参数或环境变量，**不硬编码进脚本**）：
 #   GH_TOKEN="ghp_XXXX" ./push_to_github.sh
 #   ./push_to_github.sh ghp_XXXX
-#
-# 推送布局（两仓历史独立，避免互相污染）：
-#   yuchenos-installer → main（远端是占位 README，force 安全）
-#   yuchenos-ci        → ci（新分支，无冲突）
 set -euo pipefail
 
 TOKEN="${1:-${GH_TOKEN:-}}"
