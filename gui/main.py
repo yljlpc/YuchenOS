@@ -1,0 +1,285 @@
+#!/usr/bin/env python3
+"""
+gui/main.py — YuchenOS 图形安装向导（tkinter，参照 openKylin 安装器布局）
+===========================================================================
+薄视图层：所有业务逻辑在 core.wizard / core.partitioning / core.install。
+界面为 8 阶段向导：欢迎→语言→键盘→磁盘→镜像→用户→安装→完成。
+
+运行（本机有 DISPLAY 时）：
+  python3 gui/main.py            # 弹窗（默认 dry-run）
+  python3 gui/main.py --allow-write   # 真机写盘（危险，需目标机）
+"""
+
+from __future__ import annotations
+
+import sys
+import tkinter as tk
+from tkinter import ttk, messagebox
+
+sys.path.insert(0, ".")
+from core import hardware, wizard  # noqa: E402
+
+
+class YuchenInstaller:
+    STAGE_TITLES = {
+        "WELCOME": "欢迎", "LANGUAGE": "语言", "KEYMAP": "键盘布局",
+        "DISK": "磁盘分区", "MIRROR": "软件源", "USER": "创建用户",
+        "INSTALL": "确认并安装", "DONE": "安装完成",
+    }
+
+    def __init__(self, root: tk.Tk, allow_write: bool = False):
+        self.w = wizard.Wizard(allow_write=allow_write)
+        self.allow_write = allow_write
+        self.root = root
+        self.root.title("YuchenOS 安装向导")
+        self.root.geometry("760x560")
+        self.root.minsize(700, 520)
+
+        self._build_shell()
+        self._refresh()
+        self._render()
+
+    # ------------------------------------------------------------------
+    def _build_shell(self):
+        top = tk.Frame(self.root, padx=14, pady=10)
+        top.pack(fill="x")
+        self.progress = ttk.Progressbar(top, orient="horizontal", mode="determinate")
+        self.progress["maximum"] = len(wizard.STAGES) - 1
+        self.progress.pack(fill="x")
+        self.title_lbl = tk.Label(top, text="", font=("Noto Sans CJK SC", 18, "bold"))
+        self.title_lbl.pack(anchor="w", pady=(6, 0))
+
+        self.body = tk.Frame(self.root)
+        self.body.pack(fill="both", expand=True, padx=14)
+
+        bot = tk.Frame(self.root, padx=14, pady=10)
+        bot.pack(fill="x")
+        self.back_btn = ttk.Button(bot, text="← 上一步", command=self._back)
+        self.back_btn.pack(side="left")
+        self.next_btn = ttk.Button(bot, text="下一步 →", command=self._next)
+        self.next_btn.pack(side="right")
+        self.status_lbl = tk.Label(bot, text="", fg="#555")
+        self.status_lbl.pack(side="right", padx=12)
+
+    # ------------------------------------------------------------------
+    def _refresh(self):
+        self.w._refresh()
+
+    # ------------------------------------------------------------------
+    def _render(self):
+        for ch in self.body.winfo_children():
+            ch.destroy()
+        st = self.w.stage
+        idx = self.w.stage_index()
+        self.progress["value"] = idx
+        self.title_lbl.config(text=self.STAGE_TITLES[st])
+        self.status_lbl.config(text="")
+        getattr(self, f"_page_{st.lower()}")()
+        self.back_btn.config(state="normal" if idx > 0 else "disabled")
+        self.next_btn.config(
+            text="开始安装" if st == "INSTALL" else ("完成" if st == "DONE" else "下一步 →")
+        )
+
+    # ---- 各页 ----
+    def _page_welcome(self):
+        tk.Label(self.body, justify="left", wraplength=560,
+                 text=("YuchenOS 图形安装器\n\n"
+                        "参照 openKylin / Debian 安装流程研发。\n"
+                        "本向导将：探测硬件 → 分区 → 复制系统 → 装引导器 → 完成。\n\n"
+                        "默认 DRY-RUN（只生成命令预览，不写盘）。")).pack(anchor="w")
+        self._disk_summary()
+
+    def _page_language(self):
+        fr = tk.LabelFrame(self.body, text="系统语言", padx=12, pady=12)
+        fr.pack(anchor="w")
+        self.lang_v = tk.StringVar(value=self.w.lang)
+        for i, l in enumerate(["zh_CN.UTF-8", "en_US.UTF-8", "ja_JP.UTF-8"]):
+            tk.Radiobutton(fr, text=l, value=l, variable=self.lang_v).grid(row=i, column=0, sticky="w")
+
+    def _page_keymap(self):
+        fr = tk.LabelFrame(self.body, text="键盘布局", padx=12, pady=12)
+        fr.pack(anchor="w")
+        self.km_v = tk.StringVar(value=self.w.keymap)
+        for i, k in enumerate(["us", "cn", "jp", "colemk"]):
+            tk.Radiobutton(fr, text=k, value=k, variable=self.km_v).grid(row=i, column=0, sticky="w")
+
+    def _page_disk(self):
+        self._disk_summary()
+        self._build_part_table()
+        self.layout_v = tk.StringVar(value=self.w.disk_layout)
+        lf = tk.LabelFrame(self.body, text="布局", padx=12, pady=8)
+        lf.pack(anchor="w", pady=8)
+        tk.Radiobutton(lf, text="全盘安装（清空整盘，需二次确认）", variable=self.layout_v,
+                       value="wipe").pack(anchor="w")
+        tk.Radiobutton(lf, text="自定义（保留现有分区）", variable=self.layout_v,
+                       value="custom").pack(anchor="w")
+
+    def _page_mirror(self):
+        tk.Label(self.body, text="软件源 / 安装介质（rootfs 来源）").pack(anchor="w")
+        self.mir_v = tk.StringVar(value=self.w.source_rootfs)
+        ttk.Entry(self.body, textvariable=self.mir_v).pack(anchor="w", fill="x", pady=(6, 0))
+        tk.Label(self.body, text="示例：/yuchen/rootfs.img（live 环境挂载点）",
+                 fg="#888").pack(anchor="w")
+
+    def _page_user(self):
+        tk.Label(self.body, text="首个用户名").pack(anchor="w")
+        self.user_v = tk.StringVar(value=self.w.first_user)
+        ttk.Entry(self.body, textvariable=self.user_v, width=28).pack(anchor="w", pady=6)
+        self.efi_v = tk.BooleanVar(value=self.w.use_efi)
+        tk.Checkbutton(self.body, text="启用 UEFI 引导（存在 EFI 分区时）",
+                       variable=self.efi_v).pack(anchor="w")
+
+    def _page_install(self):
+        self._collect_form()
+        tk.Label(self.body, text="将执行的分区命令（DRY-RUN 预览）",
+                 font=("", 11, "bold")).pack(anchor="w")
+        self.cmd_box = tk.Text(self.body, height=10, width=70, bg="#f4f4f4")
+        self.cmd_box.pack(fill="both", expand=True, pady=8)
+        self.cmd_box.insert("1.0", "（点击“开始安装”后生成；默认 dry-run 不落盘）\n")
+
+    def _page_done(self):
+        rep = self.w.summary()
+        lines = [
+            "目标盘：", rep.get("target_disk", ""),
+            "布局：", rep.get("layout", ""),
+            "引导：", rep.get("boot_mode", ""),
+            "首个用户：", rep.get("first_user", ""),
+            "写盘：", "是" if self.allow_write else "否（dry-run 预览）",
+        ]
+        s = "　".join(x for x in lines if x)
+        tk.Label(self.body, text=s, justify="left").pack(anchor="w")
+        ir = rep.get("install_report", {})
+        if ir:
+            tk.Label(self.body, text=f"下一步：{ir.get('next','')}").pack(anchor="w", pady=(8, 0))
+        for e in rep.get("errors", []):
+            tk.Label(self.body, text=f"✗ {e}", fg="red").pack(anchor="w")
+
+    # ---- 磁盘摘要 / 分区表 ----
+    def _disk_summary(self):
+        fr = tk.LabelFrame(self.body, text="可用磁盘", padx=10, pady=8)
+        fr.pack(anchor="w", fill="x", pady=(0, 6))
+        usable = self.w.usable_disks()
+        for d in usable:
+            row = tk.Frame(fr); row.pack(fill="x")
+            ttk.Checkbutton(row, text=f"{d.name} ({hardware.format_size(d.size_bytes)})",
+                            variable=self._disk_var(d.name), state="normal").pack(side="left")
+        blocked = [d for d in self.w.disks if not d.usable()]
+        for d in blocked:
+            tk.Label(fr, text=f"  ✗ {d.name} — {d.guardrail}",
+                     fg="#c0392b").pack(anchor="w")
+
+    def _disk_var(self, name):
+        vname = f"dv_{name}"
+        if not hasattr(self, vname):
+            cur = self.w.target_disk
+            setattr(self, vname, tk.StringVar(value=(cur == name)))
+        return getattr(self, vname)
+
+    def _build_part_table(self):
+        fr = tk.LabelFrame(self.body, text="目标盘分区（选中磁盘后显示）", padx=8, pady=8)
+        fr.pack(anchor="w", fill="x")
+        self._part_fr = fr
+        # 动态内容：随选择更新（self 是安装器对象，非 Tk，须走 self.root.after）
+        self.root.after(0, self._fill_parts)
+
+    def _fill_parts(self):
+        fr = self._part_fr
+        # 延迟回调可能在磁盘页已被切换/销毁后才触发 → 需先判活
+        try:
+            if not fr.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        for c in fr.winfo_children():
+            c.destroy()
+        name = self._selected_disk()
+        if not name:
+            tk.Label(fr, text="（尚未选择目标磁盘）").pack(anchor="w"); return
+        d = next((x for x in self.w.disks if x.name == name), None)
+        if d is None:
+            tk.Label(fr, text=f"{name} 不存在").pack(anchor="w"); return
+        for p in d.partitions:
+            tk.Label(fr, text=f"  {p.name:<14} {hardware.format_size(p.size_bytes):>8}  "
+                              f"{p.fs_type or '未格式化':<8} {p.mountpoint or ''}",
+                     bg="#fafafa").pack(anchor="w", fill="x")
+
+    def _selected_disk(self) -> str:
+        for d in self.w.disks:
+            if self._disk_var(d.name).get():
+                return d.name
+        return ""
+
+    # ---- 表单回收 ----
+    def _collect_form(self):
+        # 回收各页表单变量 → wizard 状态
+        for attr in ("lang_v", "km_v", "mir_v", "user_v"):
+            v = getattr(self, attr, None)
+            if v is None:
+                continue
+            val = v.get()
+            if attr == "lang_v":
+                self.w.lang = val
+            elif attr == "km_v":
+                self.w.keymap = val
+            elif attr == "mir_v":
+                self.w.source_rootfs = val
+            elif attr == "user_v":
+                self.w.first_user = val
+        if hasattr(self, "layout_v"):
+            self.w.disk_layout = self.layout_v.get()
+        if hasattr(self, "efi_v"):
+            self.w.use_efi = self.efi_v.get()
+        self.w.target_disk = self._selected_disk()
+
+    # ---- 导航 ----
+    def _next(self):
+        self._collect_form()
+        if self.w.stage == "INSTALL":
+            self._start_install()
+            return
+        if self.w.validate():
+            self.w.next()
+            self._render()
+        else:
+            self.status_lbl.config(text="；".join(self.w.errors), fg="#c0392b")
+
+    def _back(self):
+        self._collect_form()
+        self.w.back()
+        self._render()
+
+    def _start_install(self):
+        self._collect_form()
+        if not self.w.target_disk:
+            messagebox.showwarning("提示", "请先在磁盘页选择目标盘")
+            return
+        if self.allow_write:
+            msg = ("将以【真实写盘】模式执行！\n目标盘 "
+                   f"{self.w.target_disk} 上的数据将被清除。\n确认继续？")
+            if not messagebox.askyesno("高危操作", msg, icon="warning"):
+                return
+        ok = self.w.install()
+        self._render()
+        # 把命令预览贴回安装页：仅当 cmd_box 仍存活（尚未被 _render 销毁）
+        box = getattr(self, "cmd_box", None)
+        if box is not None:
+            try:
+                alive = box.winfo_exists()
+            except tk.TclError:
+                alive = False
+            if alive and self.w.plan:
+                box.delete("1.0", "end")
+                box.insert("1.0", "\n".join(self.w.plan.log))
+        if not ok:
+            self.status_lbl.config(text="；".join(self.w.errors) or "安装失败", fg="#c0392b")
+
+
+def main():
+    allow_write = "--allow-write" in sys.argv
+    root = tk.Tk()
+    YuchenInstaller(root, allow_write=allow_write)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

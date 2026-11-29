@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""
+core/wizard.py — 安装向导状态机（参照 openKylin 图形安装器流程）
+================================================================
+
+阶段（与 openKylin / Debian d-i 对齐）：
+  WELCOME → LANGUAGE → KEYMAP → DISK → MIRROR → USER → INSTALL → DONE
+
+每个阶段是一个状态对象，含：
+  - 可回退（previous）
+  - 校验（validate → 能否进入下一阶段）
+  - 执行（install → 真正落盘，默认 dry-run）
+
+GUI 只是本状态机的"视图"；CLI 测试可直接驱动同一状态机。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Optional
+
+from . import hardware, partitioning, install
+
+
+STAGES = ["WELCOME", "LANGUAGE", "KEYMAP", "DISK", "MIRROR", "USER", "INSTALL", "DONE"]
+
+
+@dataclass
+class Wizard:
+    stage: str = "WELCOME"
+    # 各阶段用户选择
+    lang: str = "zh_CN.UTF-8"
+    keymap: str = "us"
+    target_disk: str = ""          # 例 sdb
+    disk_layout: str = "wipe"     # wipe | custom
+    use_efi: bool = True
+    boot_mode: str = "uefi"       # 依硬件自动判定
+    mirror: str = ""
+    first_user: str = "yuchen"
+    source_rootfs: str = ""
+    allow_write: bool = False
+    # 运行时
+    disks: list = field(default_factory=list)
+    plan: Optional[partitioning.PartitionPlan] = None
+    ip: Optional[install.InstallPlan] = None
+    errors: list = field(default_factory=list)
+    _disks_loaded: bool = False
+
+    # ---- 导航 ----
+    def next(self) -> str:
+        self._refresh()
+        if self.validate():
+            idx = STAGES.index(self.stage)
+            self.stage = STAGES[min(idx + 1, len(STAGES) - 1)]
+        return self.stage
+
+    def back(self) -> str:
+        idx = STAGES.index(self.stage)
+        self.stage = STAGES[max(idx - 1, 0)]
+        return self.stage
+
+    def stage_index(self) -> int:
+        return STAGES.index(self.stage)
+
+    # ---- 数据 ----
+    def _refresh(self) -> None:
+        self.disks = hardware.detect()
+        self._disks_loaded = True
+        # 依硬件判定 boot_mode（存在可写 EFI 盘则 UEFI，否则 BIOS）
+        if not any(d.usable() and any(
+            p.fs_type in ("vfat", "fat32") for p in d.partitions) for d in self.disks):
+            pass
+
+    def usable_disks(self) -> list[hardware.Disk]:
+        return [d for d in self.disks if d.usable()]
+
+    # ---- 校验（进入下一阶段的门槛）----
+    def validate(self) -> bool:
+        self.errors = []
+        if self.stage == "DISK":
+            if not self.target_disk:
+                self.errors.append("尚未选择目标磁盘")
+            else:
+                d = next((x for x in self.disks if x.name == self.target_disk), None)
+                if d is None:
+                    self.errors.append(f"磁盘 {self.target_disk} 不存在")
+                elif d.is_system_disk:
+                    self.errors.append(f"系统盘 {self.target_disk} 被护栏拦截：{d.guardrail}")
+                elif d.is_media_disk:
+                    self.errors.append(f"安装介质 {self.target_disk} 被护栏拦截")
+            return not self.errors
+        if self.stage == "INSTALL":
+            if not self.source_rootfs:
+                self.errors.append("未指定 rootfs 源（安装介质路径）")
+            return not self.errors
+        return True
+
+    # ---- 执行 ----
+    def install(self) -> bool:
+        """生成分区 + 复制 + 引导计划并执行（默认 dry-run）。"""
+        if not self.validate():
+            return False
+        # 分区计划
+        try:
+            self.plan = partitioning.make_plan(
+                self.target_disk, self.disks,
+                layout=self.disk_layout, dry_run=not self.allow_write,
+                efi=self.use_efi,
+            )
+        except (PermissionError, ValueError) as e:
+            self.errors.append(str(e))
+            return False
+        partitioning.execute(self.plan, allow_write=self.allow_write)
+
+        # 复制 + 引导计划：目标分区 = 计划里的 mount_table 中 "/" 对应设备
+        root_dev = next(
+            (f"/dev/{k}" for k, v in self.plan.mount_table.items() if v == "/"),
+            f"/dev/{self.target_disk}2",
+        )
+        efi_dev = next(
+            (f"/dev/{k}" for k, v in self.plan.mount_table.items()
+             if v == "/boot/efi"), ""
+        )
+        self.ip = install.build_plan(
+            target_root=root_dev, target_efi=efi_dev,
+            source_rootfs=self.source_rootfs, boot_mode=self.boot_mode,
+            first_user=self.first_user, dry_run=not self.allow_write,
+        )
+        install.execute(self.ip, allow_write=self.allow_write)
+        self.stage = "DONE"
+        return not self.errors
+
+    def summary(self) -> dict:
+        rep = install.report(self.ip) if self.ip else {}
+        return {
+            "stage": self.stage,
+            "target_disk": self.target_disk,
+            "layout": self.disk_layout,
+            "boot_mode": self.boot_mode,
+            "first_user": self.first_user,
+            "allow_write": self.allow_write,
+            "errors": self.errors,
+            "partition_log": self.plan.log if self.plan else [],
+            "install_report": rep,
+        }
