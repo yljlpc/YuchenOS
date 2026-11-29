@@ -911,3 +911,71 @@ See 'systemctl status systemd-logind.service' for details.
 See 'systemctl status yuchen-semantics-probe.service' for details.
 [  191.034383] clocksource: Watchdog remote CPU 1 read timed out
 [  332.765866] kworker/u8:3 (49) used greatest stack depth: 12256 bytes left
+[  939.569269] sr 1:0:0:0: [sr0] tag#0 FAILED Result: hostbyte=DID_OK driverbyte=DRIVER_OK cmd_age=0s
+[  939.571257] sr 1:0:0:0: [sr0] tag#0 Sense Key : Illegal Request [current] 
+[  939.573045] sr 1:0:0:0: [sr0] tag#0 Add. Sense: Logical block address out of range
+[  939.574755] sr 1:0:0:0: [sr0] tag#0 CDB: Read(10) 28 00 00 04 f8 a9 00 00 02 00
+[  939.576338] critical target error, dev sr0, sector 1303204 op 0x0:(READ) flags 0x800000 phys_seg 1 prio class 2
+[  939.581495] I/O error, dev loop0, sector 1261592 op 0x0:(READ) flags 0x800000 phys_seg 1 prio class 3
+[  939.599160] sr 1:0:0:0: [sr0] tag#0 FAILED Result: hostbyte=DID_OK driverbyte=DRIVER_OK cmd_age=0s
+[  939.600913] sr 1:0:0:0: [sr0] tag#0 Sense Key : Illegal Request [current] 
+[  939.602488] sr 1:0:0:0: [sr0] tag#0 Add. Sense: Logical block address out of range
+[  939.604100] sr 1:0:0:0: [sr0] tag#0 CDB: Read(10) 28 00 00 04 f8 a9 00 00 02 00
+[  939.608934] critical target error, dev sr0, sector 1303204 op 0x0:(READ) flags 0x800000 phys_seg 1 prio class 2
+[  939.611070] I/O error, dev loop0, sector 1261592 op 0x0:(READ) flags 0x800000 phys_seg 1 prio class 3
+[  939.626190] sr 1:0:0:0: [sr0] tag#0 FAILED Result: hostbyte=DID_OK driverbyte=DRIVER_OK cmd_age=0s
+[  939.628195] sr 1:0:0:0: [sr0] tag#0 Sense Key : Illegal Request [current] 
+[  939.629774] sr 1:0:0:0: [sr0] tag#0 Add. Sense: Logical block address out of range
+[  939.633055] sr 1:0:0:0: [sr0] tag#0 CDB: Read(10) 28 00 00 04 f8 a9 00 00 02 00
+[  939.636915] critical target error, dev sr0, sector 1303204 op 0x0:(READ) flags 0x800000 phys_seg 1 prio class 2
+[  939.639885] I/O error, dev loop0, sector 1261592 op 0x0:(READ) flags 0x800000 phys_seg 1 prio class 3
+[  939.655198] sr 1:0:0:0: [sr0] tag#0 FAILED Result: hostbyte=DID_OK driverbyte=DRIVER_OK cmd_age=0s
+[  939.656913] sr 1:0:0:0: [sr0] tag#0 Sense Key : Illegal Request [current] 
+[  939.659954] sr 1:0:0:0: [sr0] tag#0 Add. Sense: Logical block address out of range
+[  939.661848] sr 1:0:0:0: [sr0] tag#0 CDB: Read(10) 28 00 00 04 f8 a9 00 00 02 00
+[  939.664786] critical target error, dev sr0, sector 1303204 op 0x0:(READ) flags 0x800000 phys_seg 1 prio class 2
+[  939.667081] I/O error, dev loop0, sector 1261592 op 0x0:(READ) flags 0x800000 phys_seg 1 prio class 3
+[  939.689153] sr 1:0:0:0: [sr0] tag#0 FAILED Result: hostbyte=DID_OK driverbyte=DRIVER_OK cmd_age=0s
+[  939.690808] sr 1:0:0:0: [sr0] tag#0 Sense Key : Illegal Request [current] 
+[  939.692282] sr 1:0:0:0: [sr0] tag#0 Add. Sense: Logical block address out of range
+[  939.693775] sr 1:0:0:0: [sr0] tag#0 CDB: Read(10) 28 00 00 00 47 4b 00 00 02 00
+[  939.695302] critical target error, dev sr0, sector 73004 op 0x0:(READ) flags 0x800000 phys_seg 1 prio class 2
+[  939.697086] I/O error, dev loop0, sector 31392 op 0x0:(READ) flags 0x803000 phys_seg 1 prio class 3
+[  939.699569] EXT4-fs error: 60 callbacks suppressed
+[  939.699611] EXT4-fs error (device loop0): __ext4_find_entry:1615: inode #214: comm systemd-tmpfile: reading directory lblock 0
+[  939.719320] sr 1:0:0:0: [sr0] tag#0 FAILED Result: hostbyte=DID_OK driverbyte=DRIVER_OK cmd_age=0s
+[  939.721065] sr 1:0:0:0: [sr0] tag#0 Sense Key : Illegal Request [current] 
+[  939.722618] sr 1:0:0:0: [sr0] tag#0 Add. Sense: Logical block address out of range
+[  939.724231] sr 1:0:0:0: [sr0] tag#0 CDB: Read(10) 28 00 00 00 47 a9 00 00 02 00
+[  939.726085] EXT4-fs error (device loop0): __ext4_find_entry:1615: inode #258: comm systemd-tmpfile: reading directory lblock 0
+[  939.738207] sr 1:0:0:0: [sr0] tag#0 FAILED Result: hostbyte=DID_OK driverbyte=DRIVER_OK cmd_age=0s
+[  939.740583] sr 1:0:0:0: [sr0] tag#0 Sense Key : Illegal Request [current] 
+[  939.743943] sr 1:0:0:0: [sr0] tag#0 Add. Sense: Logical block address out of range
+[  939.746090] sr 1:0:0:0: [sr0] tag#0 CDB: Read(10) 28 00 00 04 f4 67 00 00 02 00
+[  939.748103] EXT4-fs error (device loop0): __ext4_find_entry:1615: inode #15006: comm systemd-tmpfile: reading directory lblock 0
+[  939.765326] sr 1:0:0:0: [sr0] tag#0 FAILED Result: hostbyte=DID_OK driverbyte=DRIVER_OK cmd_age=0s
+[  939.767254] sr 1:0:0:0: [sr0] tag#0 Sense Key : Illegal Request [current] 
+[  939.769829] sr 1:0:0:0: [sr0] tag#0 Add. Sense: Logical block address out of range
+[  939.772056] sr 1:0:0:0: [sr0] tag#0 CDB: Read(10) 28 00 00 00 31 8b 00 00 02 00
+[  939.774150] EXT4-fs error (device loop0): __ext4_get_inode_loc_noinmem:5855: inode #16225: block 1140: comm systemd-tmpfile: unable to read itable block
+[  939.791181] sr 1:0:0:0: [sr0] tag#0 FAILED Result: hostbyte=DID_OK driverbyte=DRIVER_OK cmd_age=0s
+[  939.792932] sr 1:0:0:0: [sr0] tag#0 Sense Key : Illegal Request [current] 
+[  939.794516] sr 1:0:0:0: [sr0] tag#0 Add. Sense: Logical block address out of range
+[  939.796108] sr 1:0:0:0: [sr0] tag#0 CDB: Read(10) 28 00 00 04 f4 89 00 00 02 00
+[  939.797974] EXT4-fs error (device loop0): __ext4_find_entry:1615: inode #15023: comm systemd-tmpfile: reading directory lblock 0
+[  939.814121] sr 1:0:0:0: [sr0] tag#0 FAILED Result: hostbyte=DID_OK driverbyte=DRIVER_OK cmd_age=0s
+[  939.816307] sr 1:0:0:0: [sr0] tag#0 Sense Key : Illegal Request [current] 
+[  939.819778] sr 1:0:0:0: [sr0] tag#0 Add. Sense: Logical block address out of range
+[  939.821428] sr 1:0:0:0: [sr0] tag#0 CDB: Read(10) 28 00 00 00 47 47 00 00 02 00
+[  939.823206] EXT4-fs error (device loop0): __ext4_find_entry:1615: inode #212: comm systemd-tmpfile: reading directory lblock 0
+[  939.843389] EXT4-fs error (device loop0): __ext4_find_entry:1615: inode #316: comm systemd-tmpfile: reading directory lblock 0
+[  939.873230] EXT4-fs warning (device loop0): htree_dirblock_to_tree:1051: inode #15040: lblock 0: comm systemd-tmpfile: error -EIO reading directory block
+[  939.901500] EXT4-fs warning (device loop0): htree_dirblock_to_tree:1051: inode #15042: lblock 0: comm systemd-tmpfile: error -EIO reading directory block
+[  939.915370] EXT4-fs warning (device loop0): htree_dirblock_to_tree:1051: inode #15041: lblock 0: comm systemd-tmpfile: error -EIO reading directory block
+[  939.930290] EXT4-fs warning (device loop0): htree_dirblock_to_tree:1051: inode #15041: lblock 0: comm systemd-tmpfile: error -EIO reading directory block
+[  939.953373] EXT4-fs error (device loop0): __ext4_find_entry:1615: inode #15023: comm systemd-tmpfile: reading directory lblock 0
+[  939.970441] EXT4-fs error (device loop0): __ext4_find_entry:1615: inode #15001: comm systemd-tmpfile: reading directory lblock 0
+[  939.991242] EXT4-fs warning (device loop0): htree_dirblock_to_tree:1051: inode #15026: lblock 0: comm systemd-tmpfile: error -EIO reading directory block
+[  940.008485] EXT4-fs warning (device loop0): htree_dirblock_to_tree:1051: inode #15026: lblock 0: comm systemd-tmpfile: error -EIO reading directory block
+[  940.024193] EXT4-fs warning (device loop0): htree_dirblock_to_tree:1051: inode #15026: lblock 0: comm systemd-tmpfile: error -EIO reading directory block
+[  940.040334] EXT4-fs error (device loop0): __ext4_find_entry:1615: inode #15023: comm systemd-tmpfile: reading directory lblock 0
