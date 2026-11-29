@@ -119,7 +119,8 @@ cmds=(
   "mkdir -p /mnt/yuchen-install/root /mnt/yuchen-install/efi"
   "mount $P2 /mnt/yuchen-install/root"
   "mount $P1 /mnt/yuchen-install/efi"
-  "rsync -aHAX --exclude=proc/ --exclude=sys/ --exclude=dev/ --exclude=run/ ${R}/ /mnt/yuchen-install/root/"
+  "rsync -aHAX --exclude=proc/ --exclude=sys/ --exclude=dev/ --exclude=run/ \
+     --exclude=media/ --exclude=mnt/ --exclude=yuchen/ --exclude=opt/ventoy/ ${R}/ /mnt/yuchen-install/root/"
 )
 if [ "$BOOT" = "uefi" ]; then
   cmds+=( "grub-install --bootloader-id=yuchenos --efi-directory=/mnt/yuchen-install/efi --target=x86_64-efi"
