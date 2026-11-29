@@ -22,7 +22,7 @@ from typing import Optional
 from . import hardware, partitioning, install
 
 
-STAGES = ["WELCOME", "LANGUAGE", "KEYMAP", "DISK", "MIRROR", "USER", "INSTALL", "DONE"]
+STAGES = ["WELCOME", "LANGUAGE", "KEYMAP", "DISK", "MIRROR", "USER", "ADVANCED", "INSTALL", "DONE"]
 
 
 @dataclass
@@ -32,13 +32,17 @@ class Wizard:
     lang: str = "zh_CN.UTF-8"
     keymap: str = "us"
     target_disk: str = ""          # 例 sdb
-    disk_layout: str = "wipe"     # wipe | custom
+    disk_layout: str = "wipe"     # wipe | hbsplit | custom
     use_efi: bool = True
     boot_mode: str = "uefi"       # 依硬件自动判定
     mirror: str = ""
     first_user: str = "yuchen"
     source_rootfs: str = ""
     allow_write: bool = False
+    # 新增扩展选项
+    root_fs: str = "ext4"          # ext4 | btrfs
+    swap_size: str = "auto"        # 0 | auto | <N>G
+    home_pct: int = 70            # hbsplit 模式下根分区百分比
     # 运行时
     disks: list = field(default_factory=list)
     plan: Optional[partitioning.PartitionPlan] = None
@@ -105,7 +109,8 @@ class Wizard:
             self.plan = partitioning.make_plan(
                 self.target_disk, self.disks,
                 layout=self.disk_layout, dry_run=not self.allow_write,
-                efi=self.use_efi,
+                efi=self.use_efi, root_fs=self.root_fs,
+                swap_size=self.swap_size, home_pct=self.home_pct,
             )
         except (PermissionError, ValueError) as e:
             self.errors.append(str(e))
@@ -121,10 +126,15 @@ class Wizard:
             (f"/dev/{k}" for k, v in self.plan.mount_table.items()
              if v == "/boot/efi"), ""
         )
+        swap_dev = next(
+            (f"/dev/{k}" for k, v in self.plan.mount_table.items()
+             if v == "[SWAP]"), ""
+        )
         self.ip = install.build_plan(
-            target_root=root_dev, target_efi=efi_dev,
+            target_root=root_dev, target_efi=efi_dev, target_swap=swap_dev,
             source_rootfs=self.source_rootfs, boot_mode=self.boot_mode,
             first_user=self.first_user, dry_run=not self.allow_write,
+            root_fs=self.root_fs,
         )
         install.execute(self.ip, allow_write=self.allow_write)
         self.stage = "DONE"
@@ -139,6 +149,8 @@ class Wizard:
             "boot_mode": self.boot_mode,
             "first_user": self.first_user,
             "allow_write": self.allow_write,
+            "root_fs": self.root_fs,
+            "swap_size": self.swap_size,
             "errors": self.errors,
             "partition_log": self.plan.log if self.plan else [],
             "install_report": rep,

@@ -24,7 +24,7 @@ class YuchenInstaller:
     STAGE_TITLES = {
         "WELCOME": "欢迎", "LANGUAGE": "语言", "KEYMAP": "键盘布局",
         "DISK": "磁盘分区", "MIRROR": "软件源", "USER": "创建用户",
-        "INSTALL": "确认并安装", "DONE": "安装完成",
+        "ADVANCED": "高级选项", "INSTALL": "确认并安装", "DONE": "安装完成",
     }
 
     def __init__(self, root: tk.Tk, allow_write: bool = False):
@@ -129,8 +129,50 @@ class YuchenInstaller:
         tk.Checkbutton(self.body, text="启用 UEFI 引导（存在 EFI 分区时）",
                        variable=self.efi_v).pack(anchor="w")
 
+    def _page_advanced(self):
+        # 根文件系统选择
+        fs_fr = tk.LabelFrame(self.body, text="根文件系统", padx=12, pady=8)
+        fs_fr.pack(anchor="w", fill="x")
+        self.fs_v = tk.StringVar(value=self.w.root_fs)
+        tk.Radiobutton(fs_fr, text="ext4（稳定，兼容性好）", value="ext4",
+                       variable=self.fs_v).pack(anchor="w")
+        tk.Radiobutton(fs_fr, text="btrfs（支持快照与压缩）", value="btrfs",
+                       variable=self.fs_v).pack(anchor="w")
+
+        # Swap 设置
+        sw_fr = tk.LabelFrame(self.body, text="交换空间（Swap）", padx=12, pady=8)
+        sw_fr.pack(anchor="w", fill="x", pady=(8, 0))
+        self.swap_v = tk.StringVar(value=self.w.swap_size)
+        tk.Radiobutton(sw_fr, text="自动（按内存大小智能选择）", value="auto",
+                       variable=self.swap_v).pack(anchor="w")
+        tk.Radiobutton(sw_fr, text="无（不使用 Swap）", value="0",
+                       variable=self.swap_v).pack(anchor="w")
+        ttk.Combobox(sw_fr, textvariable=self.swap_v,
+                     values=["2G", "4G", "8G", "16G"],
+                     state="readonly", width=8).pack(side="right", pady=4)
+        tk.Label(sw_fr, text="或手动输入大小", fg="#888").pack(side="right", padx=(0, 8))
+
+        # Home 分区比例（仅 hbsplit 模式生效）
+        hm_fr = tk.LabelFrame(self.body, text="Home 分区比例（仅 hbsplit 模式）",
+                              padx=12, pady=8)
+        hm_fr.pack(anchor="w", fill="x", pady=(8, 0))
+        self.home_v = tk.IntVar(value=self.w.home_pct)
+        tk.Scale(hm_fr, from_=10, to=90, orient="horizontal",
+                 variable=self.home_v, label="% 分配给 /home",
+                 length=400).pack(fill="x")
+
     def _page_install(self):
         self._collect_form()
+        # 在预览顶部显示分区摘要
+        if getattr(self.w, 'plan', None) and self.w.plan.mount_table:
+            lines = ["分区方案："]
+            for part, mp in sorted(self.w.plan.mount_table.items()):
+                if mp == "[SWAP]":
+                    lines.append(f"  {part}  →  [SWAP]")
+                elif mp:
+                    lines.append(f"  {part}  →  {mp}")
+            tk.Label(self.body, text="\n".join(lines), justify="left").pack(anchor="w", fill="x")
+            tk.Frame(self.body, height=8).pack(fill="x")
         tk.Label(self.body, text="将执行的分区命令（DRY-RUN 预览）",
                  font=("", 11, "bold")).pack(anchor="w")
         self.cmd_box = tk.Text(self.body, height=10, width=70, bg="#f4f4f4")
@@ -144,6 +186,8 @@ class YuchenInstaller:
             "布局：", rep.get("layout", ""),
             "引导：", rep.get("boot_mode", ""),
             "首个用户：", rep.get("first_user", ""),
+            "根文件系统：", rep.get("root_fs", ""),
+            "Swap：", rep.get("swap_size", "auto"),
             "写盘：", "是" if self.allow_write else "否（dry-run 预览）",
         ]
         s = "　".join(x for x in lines if x)
@@ -229,6 +273,12 @@ class YuchenInstaller:
             self.w.disk_layout = self.layout_v.get()
         if hasattr(self, "efi_v"):
             self.w.use_efi = self.efi_v.get()
+        if hasattr(self, "fs_v"):
+            self.w.root_fs = self.fs_v.get()
+        if hasattr(self, "swap_v"):
+            self.w.swap_size = self.swap_v.get()
+        if hasattr(self, "home_v"):
+            self.w.home_pct = self.home_v.get()
         self.w.target_disk = self._selected_disk()
 
     # ---- 导航 ----

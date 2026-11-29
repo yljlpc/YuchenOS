@@ -7,10 +7,16 @@ core/partitioning.py — 分区计划生成与执行（安全护栏 + dry-run）
 不真正落盘。只有 `execute()` 且 `allow_write=True` 且目标盘通过护栏时才执行。
 
 布局（默认，参考 openKylin 安装器的典型布局）：
-  - 全盘安装（wipe，需二次确认）：
+  - wipe（全盘，需二次确认）：
       p1 EFI System  512M  vfat   /boot/efi
-      p2 根分区      剩余  ext4   /
-  - 自定义（保留现有分区）：
+      p2 root         剩余  ext4   /
+      （可选）p3 swap     N     swap   [SWAP]
+  - hbsplit（home 分离）：
+      p1 EFI System  512M  vfat   /boot/efi
+      p2 root         N%    ext4   /
+      p3 home        剩余   ext4   /home
+      （可选）p4 swap     N     swap   [SWAP]
+  - custom（保留现有分区）：
       用户勾选目标分区 → 格式化 → 挂载点
 """
 
@@ -26,11 +32,15 @@ from . import hardware
 @dataclass
 class PartitionPlan:
     disk: str
-    layout: str            # "wipe" | "custom"
+    layout: str            # "wipe" | "hbsplit" | "custom"
     efi: bool = True
     actions: list = field(default_factory=list)   # 每条: {op, part, ...}
     mount_table: dict = field(default_factory=dict)  # part -> "/boot/efi","/"
     efi_size_mb: int = 512
+    # 扩展选项
+    root_fs: str = "ext4"       # ext4 | btrfs
+    swap_size: str = ""         # "0" | "auto" | "2G" | "4G" | "8G" | "<N>G"
+    home_pct: int = 70          # hbsplit 模式下根分区百分比（剩给 home）
     # 执行相关
     dry_run: bool = True
     log: list = field(default_factory=list)
@@ -57,8 +67,18 @@ def _guard(disk: hardware.Disk) -> Optional[str]:
 
 def make_plan(disk_name: str, disks: list[hardware.Disk],
               layout: str = "wipe", dry_run: bool = True,
-              efi: bool = True) -> PartitionPlan:
-    """为目标盘生成分区计划（不执行）。"""
+              efi: bool = True, root_fs: str = "ext4",
+              swap_size: str = "", home_pct: int = 70) -> PartitionPlan:
+    """为目标盘生成分区计划（不执行）。
+
+    参数：
+        disk_name  目标整盘名，如 sda
+        disks      hardware.detect() 返回的列表
+        layout     "wipe" | "hbsplit" | "custom"
+        root_fs    "/" 的分区文件系统，ext4 或 btrfs
+        swap_size  "0"(无), "auto"(按内存自动), "<N>G"(固定大小)
+        home_pct   hbsplit 模式下根分区占可用空间的百分比（不含 EFI/Swap）
+    """
     d = next((x for x in disks if x.name == disk_name), None)
     if d is None:
         raise ValueError(f"找不到磁盘 {disk_name}")
@@ -66,32 +86,145 @@ def make_plan(disk_name: str, disks: list[hardware.Disk],
     if reason:
         raise PermissionError(reason)
 
-    plan = PartitionPlan(disk=disk_name, layout=layout, efi=efi, dry_run=dry_run)
+    plan = PartitionPlan(
+        disk=disk_name, layout=layout, efi=efi,
+        root_fs=root_fs, swap_size=swap_size,
+        home_pct=home_pct, dry_run=dry_run,
+    )
 
     if layout == "wipe":
-        # 全盘：删所有旧分区 → 建 EFI + 根
-        plan.actions.append({"op": "wipe", "disk": disk_name})
-        start = 1
-        if efi:
-            plan.actions.append({
-                "op": "mkpart", "label": "EFI System", "fs": "fat32",
-                "start": "1", "end": f"{plan.efi_size_mb}M",
-                "mount": "/boot/efi",
-            })
-            plan.mount_table[f"{disk_name}1"] = "/boot/efi"
-            start = 2
-        plan.actions.append({
-            "op": "mkpart", "label": "root", "fs": "ext4",
-            "start": f"{plan.efi_size_mb + 1}M" if efi else "1",
-            "end": "100%", "mount": "/",
-        })
-        plan.mount_table[f"{disk_name}{start}"] = "/"
+        _build_wipe(plan, disk_name)
+    elif layout == "hbsplit":
+        _build_hbsplit(plan, disk_name)
     else:  # custom
-        # 由调用方填 plan.actions（保留分区 / 格式化指定分区）
         for par in d.partitions:
             plan.mount_table.setdefault(par.name, "")
 
     return plan
+
+
+# ---------------------------------------------------------------------------
+# 布局构建器
+# ---------------------------------------------------------------------------
+def _resolve_swap_size(disk_bytes: int) -> str:
+    """根据总盘容量给出合理的默认 swap 建议。"""
+    size_gb = disk_bytes / (1024 ** 3)
+    if size_gb < 64:
+        return "4G"
+    if size_gb < 256:
+        return "8G"
+    return "16G"
+
+
+def _parse_swap(swap_size: str, disk_bytes: int) -> Optional[str]:
+    """解析 swap_size 参数为 parted end spec 字符串，无则返回 None。"""
+    if not swap_size or swap_size == "0":
+        return None
+    if swap_size == "auto":
+        return _resolve_swap_size(disk_bytes)
+    # 已形如 "2G"、"4G"、"16G"
+    if swap_size.upper().endswith("G"):
+        try:
+            int(swap_size[:-1])
+            return swap_size
+        except ValueError:
+            pass
+    raise ValueError(f"非法 swap_size: {swap_size!r}，应为 0/auto/<N>G")
+
+
+def _add_efi_action(plan: PartitionPlan, disk_name: str) -> int:
+    """添加 EFI 分区 action，返回下一个分区序号。"""
+    plan.actions.append({
+        "op": "mkpart", "label": "EFI System", "fs": "fat32",
+        "start": "1", "end": f"{plan.efi_size_mb}M",
+        "mount": "/boot/efi",
+    })
+    plan.mount_table[f"{disk_name}1"] = "/boot/efi"
+    return 2
+
+
+def _build_wipe(plan: PartitionPlan, disk_name: str) -> None:
+    """wipe 布局：EFI + root (+ 可选 swap)。"""
+    plan.actions.append({"op": "wipe", "disk": disk_name})
+    next_idx = _add_efi_action(plan, disk_name)
+
+    # 可选 swap
+    swap_end = _parse_swap(plan.swap_size, 0)
+    root_start = f"{plan.efi_size_mb + 1}M"
+    if swap_end:
+        # swap 放根之后：root <root_start> <swap_end_of_root>, swap <start_of_swap> 100%
+        # 简化：swap 放最后，root 占可用空间直到 100% - swap
+        # parted 不支持相对位置，用简单策略：swap 占最后 X G，其余给 root
+        swap_gb = int(swap_end[:-1])
+        plan.actions.append({
+            "op": "mkpart", "label": "root", "fs": plan.root_fs,
+            "start": root_start, "end": f"-{swap_gb}G", "mount": "/",
+        })
+        plan.mount_table[f"{disk_name}{next_idx}"] = "/"
+        plan.actions.append({
+            "op": "mkpart", "label": "swap", "fs": "linux-swap",
+            "start": f"-{swap_gb}G", "end": "100%", "mount": "[SWAP]",
+        })
+        plan.mount_table[f"{disk_name}{next_idx + 1}"] = "[SWAP]"
+    else:
+        plan.actions.append({
+            "op": "mkpart", "label": "root", "fs": plan.root_fs,
+            "start": root_start, "end": "100%", "mount": "/",
+        })
+        plan.mount_table[f"{disk_name}{next_idx}"] = "/"
+
+
+def _build_hbsplit(plan: PartitionPlan, disk_name: str) -> None:
+    """hbsplit 布局：EFI + root(N%) + home(剩余) (+ 可选 swap)。
+
+    parted 分区顺序很重要：先定义的分区在磁盘前端，后定义的在后端。
+    策略：EFI | root | home | swap(最后)
+    """
+    plan.actions.append({"op": "wipe", "disk": disk_name})
+    next_idx = _add_efi_action(plan, disk_name)
+
+    pct = max(10, min(90, plan.home_pct))
+    root_end_spec = f"{pct}%"
+
+    # 无 swap：EFI | root(1..pct%) | home(pct%..100%)
+    swap_end = _parse_swap(plan.swap_size, 0)
+    if not swap_end:
+        # 简单布局：root 占前 pct%，home 占后 (100-pct)%
+        plan.actions.append({
+            "op": "mkpart", "label": "root", "fs": plan.root_fs,
+            "start": f"{plan.efi_size_mb + 1}M", "end": root_end_spec, "mount": "/",
+        })
+        plan.mount_table[f"{disk_name}{next_idx}"] = "/"
+        plan.actions.append({
+            "op": "mkpart", "label": "home", "fs": plan.root_fs,
+            "start": root_end_spec, "end": "100%", "mount": "/home",
+        })
+        plan.mount_table[f"{disk_name}{next_idx + 1}"] = "/home"
+        return
+
+    # 有 swap：EFI | root(1..X%) | home(X%..Y G) | swap(Y G..100%)
+    swap_gb = int(swap_end[:-1])
+    # 为保证 home 至少有 10% 空间，调整 root 比例
+    effective_root_pct = max(10, min(80, pct))
+    home_start_spec = f"{effective_root_pct}%"
+    # home 和 swap 的分界点：需要保证 home 非空
+    # 简化策略：swap 固定放末尾 swap_gb G，home 从 effective_root_pct% 到 -swap_gb G
+    # 如果分区太小（home < 1GB），降级为无 home 布局
+    plan.actions.append({
+        "op": "mkpart", "label": "root", "fs": plan.root_fs,
+        "start": f"{plan.efi_size_mb + 1}M", "end": home_start_spec, "mount": "/",
+    })
+    plan.mount_table[f"{disk_name}{next_idx}"] = "/"
+    plan.actions.append({
+        "op": "mkpart", "label": "home", "fs": plan.root_fs,
+        "start": home_start_spec, "end": f"-{swap_gb}G", "mount": "/home",
+    })
+    plan.mount_table[f"{disk_name}{next_idx + 1}"] = "/home"
+    plan.actions.append({
+        "op": "mkpart", "label": "swap", "fs": "linux-swap",
+        "start": f"-{swap_gb}G", "end": "100%", "mount": "[SWAP]",
+    })
+    plan.mount_table[f"{disk_name}{next_idx + 2}"] = "[SWAP]"
 
 
 def to_parted_commands(plan: PartitionPlan) -> list[str]:

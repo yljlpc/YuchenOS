@@ -28,10 +28,12 @@ from typing import Optional
 class InstallPlan:
     target_root: str          # 目标根分区设备, 如 /dev/sdb2
     target_efi: str = ""      # EFI 分区设备, 如 /dev/sdb1 ; BIOS 留空
+    target_swap: str = ""     # swap 分区设备（如有）
     source_rootfs: str = ""   # rootfs 源目录 / 镜像
     bootloader: str = "grub" # grub
     boot_mode: str = "uefi"   # uefi | bios
     first_user: str = ""
+    root_fs: str = "ext4"     # ext4 | btrfs
     dry_run: bool = True
     actions: list = field(default_factory=list)
     log: list = field(default_factory=list)
@@ -48,7 +50,14 @@ def _mkfs_cmds(plan: InstallPlan) -> list[str]:
     cmds = []
     if plan.target_efi:
         cmds.append(f"mkfs.vfat -F 32 {plan.target_efi}")
-    cmds.append(f"mkfs.ext4 {plan.target_root}")
+    # 根据 root_fs 选择格式化命令
+    if plan.root_fs == "btrfs":
+        cmds.append(f"mkfs.btrfs -f {plan.target_root}")
+    else:  # ext4 (default)
+        cmds.append(f"mkfs.ext4 {plan.target_root}")
+    # swap
+    if plan.target_swap:
+        cmds.append(f"mkswap {plan.target_swap}")
     return cmds
 
 
@@ -97,12 +106,13 @@ def _config_cmds(plan: InstallPlan) -> list[str]:
 
 
 def build_plan(target_root: str, target_efi: str = "",
-               source_rootfs: str = "", boot_mode: str = "uefi",
-               first_user: str = "", dry_run: bool = True) -> InstallPlan:
+               target_swap: str = "", source_rootfs: str = "",
+               boot_mode: str = "uefi", first_user: str = "",
+               dry_run: bool = True, root_fs: str = "ext4") -> InstallPlan:
     plan = InstallPlan(
-        target_root=target_root, target_efi=target_efi,
+        target_root=target_root, target_efi=target_efi, target_swap=target_swap,
         source_rootfs=source_rootfs, boot_mode=boot_mode,
-        first_user=first_user, dry_run=dry_run,
+        first_user=first_user, root_fs=root_fs, dry_run=dry_run,
     )
     plan.actions = (
         _mkfs_cmds(plan) + _copy_cmds(plan) + _grub_cmds(plan) + _config_cmds(plan)
@@ -132,6 +142,8 @@ def report(plan: InstallPlan) -> dict:
         "boot_mode": plan.boot_mode,
         "target_root": plan.target_root,
         "target_efi": plan.target_efi or "(BIOS MBR)",
+        "target_swap": plan.target_swap or "(无)",
+        "root_fs": plan.root_fs,
         "first_user": plan.first_user or "(root)",
         "next": "重启后将从目标磁盘引导 YuchenOS",
         "dry_run": plan.dry_run,
