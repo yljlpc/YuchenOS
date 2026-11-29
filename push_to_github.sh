@@ -48,27 +48,59 @@ echo "  user: $LOGIN"
 push_branch() {
   local src="$1" dst_branch="$2" force="$3" label="$4"
   local remote_url="https://yljlpc:$TOKEN@github.com/$REPO.git"
+  local out rc attempt
   echo
   echo "=== 推送 $label → $dst_branch${force:+ (force)} ==="
-  if [ -n "$force" ]; then
-    git -C "$src" push -f "$remote_url" "HEAD:$dst_branch"
-  else
-    git -C "$src" push "$remote_url" "HEAD:$dst_branch"
+  # 代理（127.0.0.1:*) 对 github.com 偶发 502 / GnuTLS -110，需退避重试
+  for attempt in $(seq 1 6); do
+    if [ -n "$force" ]; then
+      out="$(git -C "$src" push -f "$remote_url" "HEAD:$dst_branch" 2>&1)"; rc=$?
+    else
+      out="$(git -C "$src" push "$remote_url" "HEAD:$dst_branch" 2>&1)"; rc=$?
+    fi
+    [ $rc -eq 0 ] && break
+    # 鉴权/权限类错误不重试，直接给可执行的修复指引
+    if echo "$out" | grep -qE "workflow.*scope"; then
+      echo "$out" | grep -oE "refusing to allow.*" | head -1 | sed 's/^/  ✗ /'
+      echo "  → 令牌缺 workflow scope，写入 .github/workflows/ 被 GitHub 拒绝。"
+      echo "    解法见 docs/Actions启用指南.md（网页新建 workflow，或换带 workflow scope 的令牌）"
+      return 5
+    fi
+    if echo "$out" | grep -qE "Permission to .* denied|403"; then
+      echo "$out" | head -3 | sed 's/^/  ✗ /'
+      echo "  → 令牌无写权限。需 Contents: read & write（fine-grained）或 repo（classic）。"
+      return 6
+    fi
+    echo "  [尝试 $attempt] 网络/代理错误，重试中..."
+    echo "$out" | tail -1 | sed 's/^/    /'
+    sleep $((attempt * 3))
+  done
+  if [ $rc -ne 0 ]; then
+    echo "$out" | tail -5 | sed 's/^/  ✗ /'
+    echo "  → 推送失败（rc=$rc）"
+    return $rc
   fi
+  echo "$out" | grep -E "HEAD ->|-> $dst_branch" | sed 's/^/  /' || true
   echo "  ✓ 已推送"
 }
 
-# 1) installer → main（远端是占位 README，force 安全）
+# 1) installer → main（远端为空仓，force 安全）
+FAILED=0
 if [ -d "$INSTALLER_DIR/.git" ]; then
-  push_branch "$INSTALLER_DIR" main "1" "安装器（主交付物）"
+  push_branch "$INSTALLER_DIR" main "1" "安装器（主交付物）" || FAILED=1
 fi
 
 # 2) ci → ci（新分支）
 if [ -d "$CI_DIR/.git" ]; then
-  push_branch "$CI_DIR" ci "" "CI 工程"
+  push_branch "$CI_DIR" ci "" "CI 工程" || FAILED=1
 fi
 
 echo
+if [ "$FAILED" -ne 0 ]; then
+  echo "=== 推送部分失败 ==="
+  echo "  已成功的分支不受影响；失败原因见上方提示。"
+  exit 1
+fi
 echo "=== 全部推送完成 ==="
 echo "  安装器: https://github.com/$REPO/tree/main"
 echo "  CI 工程: https://github.com/$REPO/tree/ci"
