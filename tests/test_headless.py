@@ -55,6 +55,20 @@ def partition_guard() -> None:
     for line in p.log:
         print(f"      {line}")
 
+    # 回归：预览模式必须产出 parted 命令预览
+    #   历史缺陷：护栏复检排在预览分支之前，目标盘探测不到时提前 return，
+    #   导致「先预览再写入」的流程在 live ISO / 合成盘环境下拿不到任何命令。
+    assert any("mklabel" in l for l in p.log), "dry-run 应输出 parted 命令预览"
+    print("[3a] ✓ dry-run 预览未被护栏提前阻断")
+
+    # 回归：真写模式护栏强度不得因此放松
+    p_write = partitioning.make_plan("sdz", disks, dry_run=False)
+    partitioning.execute(p_write, allow_write=True)
+    assert any("护栏拦截" in l or "不存在" in l for l in p_write.log), \
+        "真写模式必须仍被护栏拦截"
+    assert not any("mklabel" in l for l in p_write.log), "真写模式被拦截时不应执行命令"
+    print("[3b] ✓ 真写模式仍被护栏硬拦截（未被放松）")
+
 
 def partition_features() -> None:
     """测试新特性：swap 分区、home 分离、btrfs 文件系统（用合成可写盘 sdz）。"""

@@ -255,18 +255,30 @@ def execute(plan: PartitionPlan, allow_write: bool = False) -> PartitionPlan:
       - dry_run=False 且 allow_write=True 且 护栏通过 → 调 parted 真写
     """
     disk = plan.disk
+    # 预览模式（dry_run 或未授权写入）= 只出命令，不落盘
+    preview_only = plan.dry_run or not allow_write
+
     # 护栏复检（防止计划被手工篡改）
+    # ⚠ 顺序要点：护栏复检放在预览分支「之前」判断，但「预览模式只告警不阻断」。
+    #   否则在探测不到真实盘的环境（live ISO / 合成盘 / 单元测试）下，
+    #   预览会因「目标盘不存在」提前 return，用户根本看不到将要执行的命令。
+    #   真写模式仍然严格拦截，护栏强度不变。
     disks = hardware.detect()
     d = next((x for x in disks if x.name == disk), None)
     if d is None:
-        plan.log.append(f"✗ 目标盘 {disk} 已不存在")
-        return plan
-    reason = _guard(d)
-    if reason:
-        plan.log.append(f"✗ 护栏拦截：{reason}")
-        return plan
+        guard_reason = f"目标盘 {disk} 不存在（可能已被拔出或改名）"
+    else:
+        guard_reason = _guard(d)
 
-    if plan.dry_run or not allow_write:
+    if guard_reason:
+        if preview_only:
+            plan.log.append(f"⚠ 护栏提示：{guard_reason}"
+                            "（预览模式不阻断；真写时会被拒绝）")
+        else:
+            plan.log.append(f"✗ 护栏拦截：{guard_reason}")
+            return plan
+
+    if preview_only:
         plan.log.append("== DRY-RUN：以下为将执行的 parted 命令（未落盘）==")
         plan.log.extend(to_parted_commands(plan))
         plan.log.append("== 确认无误后，以 allow_write=True 重跑方可写入 ==")
