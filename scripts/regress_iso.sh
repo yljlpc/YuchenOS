@@ -383,23 +383,34 @@ if [[ "$QEMU_RESULT" == "PENDING" ]]; then
 
     # 安全 eval：值来自 shlex.quote 转义过的键值对
     DIAG_HEALTH="UNKNOWN"; DIAG_HARD="-"; DIAG_LAST="-"; DIAG_MISSING="-"
+    DIAG_SOFT="-"; DIAG_WCOORD="-"
     if [[ -f "$DIAG_SHELL" ]]; then
       # shellcheck disable=SC1090
-      eval "$(grep -E '^(HEALTH|HEALTH_CN|HARD|CATEGORIES|REACHED_USERSPACE|LAST_STAGE|MISSING)=' "$DIAG_SHELL" || true)"
+      eval "$(grep -E '^(HEALTH|HEALTH_CN|HARD|SOFT|CATEGORIES|REACHED_USERSPACE|LAST_STAGE|MISSING|WARN_COORD)=' "$DIAG_SHELL" || true)"
       DIAG_HEALTH="${HEALTH:-UNKNOWN}"
       DIAG_HARD="${HARD:--}"
+      DIAG_SOFT="${SOFT:--}"
+      DIAG_WCOORD="${WARN_COORD:--}"
       DIAG_LAST="${LAST_STAGE:--}"
       DIAG_MISSING="${MISSING:--}"
     fi
 
     case "$DIAG_HEALTH" in
       HEALTHY)
-        log "  ✓ 健康度 HEALTHY —— 引导完成且无硬失败"
+        log "  ✓ 健康度 HEALTHY —— 引导完成且无任何失败特征"
         ;;
       DEGRADED)
-        err "  ✗ 健康度 DEGRADED —— 引导完成但系统持续报错（硬失败: $DIAG_HARD）"
-        err "    注意：仅凭「到达 multi-user.target」会误判为 PASS，此处判 FAIL"
-        [[ "$QEMU_RESULT" == PASS* ]] && QEMU_RESULT="FAIL(degraded: $DIAG_HARD)"
+        if [[ "$DIAG_SOFT" != "-" && "$DIAG_HARD" == "-" ]]; then
+          # 只有软告警时也要点出告警坐标 —— 那是排查的起点
+          err "  ✗ 健康度 DEGRADED —— 引导完成，但内核报告了软告警（$DIAG_SOFT）"
+          [[ "$DIAG_WCOORD" != "-" ]] && err "    告警坐标: $DIAG_WCOORD"
+          err "    注意：WARN 不中断启动，仅凭「到达 multi-user.target」会误判为 PASS"
+          [[ "$QEMU_RESULT" == PASS* ]] && QEMU_RESULT="FAIL(warn: $DIAG_SOFT)"
+        else
+          err "  ✗ 健康度 DEGRADED —— 引导完成但系统持续报错（硬失败: $DIAG_HARD）"
+          err "    注意：仅凭「到达 multi-user.target」会误判为 PASS，此处判 FAIL"
+          [[ "$QEMU_RESULT" == PASS* ]] && QEMU_RESULT="FAIL(degraded: $DIAG_HARD)"
+        fi
         ;;
       BROKEN)
         err "  ✗ 健康度 BROKEN —— 引导中断（硬失败: $DIAG_HARD）"
@@ -414,6 +425,43 @@ if [[ "$QEMU_RESULT" == "PENDING" ]]; then
         ;;
     esac
     log "  诊断报告: $DIAG_REPORT"
+  fi
+
+  # ------------------------------------------------------------------
+  # 时间子系统状态复核（可选，消费同一份串口日志的 clocksource 段）
+  # ------------------------------------------------------------------
+  # 来自《Linux 时间子系统深度解析》：高精度/tickless 不是配置即生效，
+  # clocksource 被判 unstable 会撤销高精度资格、时间源退化为 jiffies 兜底。
+  # 这是 bootdiag 没覆盖的一类「软降级」。
+  # 策略：BROKEN（时间源失守）覆盖 PASS 为 FAIL；DEGRADED 仅告警不拦。
+  if [[ -f "$SERIAL_LOG" && -s "$SERIAL_LOG" ]]; then
+    TMG_REPORT="$WORKDIR/timingdiag.txt"
+    TMG_SHELL="$WORKDIR/timingdiag.env"
+    if PYTHONPATH="$REPO_ROOT" python3 -m core.timingdiag "$SERIAL_LOG" \
+        > "$TMG_REPORT" 2>&1; then :; fi
+    PYTHONPATH="$REPO_ROOT" python3 -m core.timingdiag "$SERIAL_LOG" --shell \
+        > "$TMG_SHELL" 2>/dev/null || true
+    if [[ -f "$TMG_SHELL" ]]; then
+      eval "$(grep -E '^(TIMING_VERDICT|TIMING_CURRENT|TIMING_UNSTABLE|TIMING_CRITICAL)=' "$TMG_SHELL" || true)"
+      TMG_VERDICT="${TIMING_VERDICT:-UNKNOWN}"
+      TMG_CUR="${TIMING_CURRENT:--}"
+      TMG_CRIT="${TIMING_CRITICAL:-0}"
+      case "$TMG_VERDICT" in
+        BROKEN)
+          err "  ✗ 时间子系统 BROKEN —— 时间源失守（当前: $TMG_CUR），定时器精度崩坏"
+          [[ "$QEMU_RESULT" == PASS* ]] && QEMU_RESULT="FAIL(timing: $TMG_CUR)"
+          ;;
+        DEGRADED)
+          warn "  ⚠ 时间子系统 DEGRADED —— 有降级（当前: $TMG_CUR，critical=$TMG_CRIT），不影响启动"
+          ;;
+        HEALTHY)
+          log "  ✓ 时间子系统 HEALTHY —— clocksource 正常（$TMG_CUR）"
+          ;;
+        UNKNOWN)
+          log "  · 时间子系统 UNKNOWN —— 日志无 clocksource 段，未做判定"
+          ;;
+      esac
+    fi
   fi
 
   # ------------------------------------------------------------------

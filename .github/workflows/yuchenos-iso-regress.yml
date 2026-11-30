@@ -236,6 +236,46 @@ jobs:
           set -o pipefail
           python3 tests/test_traceanalyze.py 2>&1 | tee /tmp/st_traceanalyze.log
 
+      - name: "Self-test: C-library ABI floor"
+        id: st_libcabi
+        continue-on-error: true
+        working-directory: repo
+        run: |
+          set -o pipefail
+          python3 tests/test_libcabi.py 2>&1 | tee /tmp/st_libcabi.log
+
+      - name: "Self-test: Wayland / musl readiness"
+        id: st_wayland
+        continue-on-error: true
+        working-directory: repo
+        run: |
+          set -o pipefail
+          python3 tests/test_wayland.py 2>&1 | tee /tmp/st_wayland.log
+
+      - name: "Self-test: write-preflight integration (ABI + Wayland)"
+        id: st_preflight
+        continue-on-error: true
+        working-directory: repo
+        run: |
+          set -o pipefail
+          python3 tests/test_install_preflight.py 2>&1 | tee /tmp/st_preflight.log
+
+      - name: "Self-test: CPU consumption analyzer"
+        id: st_perfanalyze
+        continue-on-error: true
+        working-directory: repo
+        run: |
+          set -o pipefail
+          python3 tests/test_perfanalyze.py 2>&1 | tee /tmp/st_perfanalyze.log
+
+      - name: "Self-test: timing subsystem diagnoser"
+        id: st_timingdiag
+        continue-on-error: true
+        working-directory: repo
+        run: |
+          set -o pipefail
+          python3 tests/test_timingdiag.py 2>&1 | tee /tmp/st_timingdiag.log
+
       - name: "Self-test: verdict"
         if: always()
         run: |
@@ -243,10 +283,20 @@ jobs:
           echo "peripheral compat  : ${{ steps.st_peripheral.outcome }}"
           echo "boot stage diag    : ${{ steps.st_bootdiag.outcome }}"
           echo "trace analyzer     : ${{ steps.st_traceanalyze.outcome }}"
+          echo "c-lib abi floor    : ${{ steps.st_libcabi.outcome }}"
+          echo "wayland/musl ready : ${{ steps.st_wayland.outcome }}"
+          echo "write preflight    : ${{ steps.st_preflight.outcome }}"
+          echo "cpu consumption    : ${{ steps.st_perfanalyze.outcome }}"
+          echo "timing subsystem   : ${{ steps.st_timingdiag.outcome }}"
           if [ "${{ steps.st_headless.outcome }}" != "success" ] || \
              [ "${{ steps.st_peripheral.outcome }}" != "success" ] || \
              [ "${{ steps.st_bootdiag.outcome }}" != "success" ] || \
-             [ "${{ steps.st_traceanalyze.outcome }}" != "success" ]; then
+             [ "${{ steps.st_traceanalyze.outcome }}" != "success" ] || \
+             [ "${{ steps.st_libcabi.outcome }}" != "success" ] || \
+             [ "${{ steps.st_wayland.outcome }}" != "success" ] || \
+             [ "${{ steps.st_preflight.outcome }}" != "success" ] || \
+             [ "${{ steps.st_perfanalyze.outcome }}" != "success" ] || \
+             [ "${{ steps.st_timingdiag.outcome }}" != "success" ]; then
             echo "::error::安装器自测未通过 —— 见上方 step 输出"
             exit 1
           fi

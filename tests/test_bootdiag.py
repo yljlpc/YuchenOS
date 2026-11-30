@@ -112,6 +112,71 @@ def _log_stage_stall() -> str:
     ])
 
 
+def _log_warn_soft() -> str:
+    """内核 WARN 软告警：系统照样走到 multi-user.target，但内核报告了缺陷。
+
+    这是第 24 章的核心形态 —— WARN 不中断启动。
+    只看「是否到达用户空间」会判成 PASS，必须被识别为 DEGRADED。
+    """
+    return "\n".join([
+        "SeaBIOS (version 1.17.0-debian-1.17.0-ok1)",
+        "[    0.000000] Linux version 7.4.0-rc4-yuchen (gcc 15.2.0) #7 SMP",
+        "[    1.771973] Freeing unused kernel image (initmem) memory: 3008K",
+        "[    2.433233] stage: 00-mount-proc-sys-dev ok",
+        "[    2.905138] stage: 60-switch-root starting (exec as PID 1)",
+        "yuchen-init[60]: switch_root to /newroot with /sbin/init",
+        "[    4.055797] systemd[1]: systemd 257.13 running in system mode",
+        # ---- WARN 告警 + 调用栈 ----
+        "[   12.345678] WARNING: CPU: 0 PID: 1234 at kernel/sched/core.c:1234 warn_smp_preempt+0x73/0x100",
+        "[   12.345679] Modules linked in: yuchen_drm xhci_hcd",
+        "[   12.345680] CPU: 0 PID: 1234 Comm: yuchen-install Tainted: G        W  OE 5.15.0-rc",
+        "[   12.345681] Call Trace:",
+        "[   12.345682]  <TASK>",
+        "[   12.345683]  dump_stack_lvl+0x48/0x60",
+        "[   12.345684]  ? __warn+0x91/0x100",
+        "[   12.345685]  warn_smp_preempt+0x73/0x100",
+        "[   12.345686]  ? __pfx___warn+0x10/0x10",
+        "[   12.345687]  preempt_schedule+0x38/0xc0",
+        "[   12.345688]  ? schedule+0x2a1/0x830",
+        "[   12.345689]  schedule_timeout+0x75/0x140",
+        "[   12.345690]  wait_for_completion+0x2c/0x50",
+        "[   12.345691]  yuchen_probe_device+0x142/0x3a0",
+        "[   12.345692]  do_one_initcall+0x63/0x340",
+        # ---- 引导链路照常走完 ----
+        "[    5.661125] systemd[1]: Reached target paths.target - Path Units.",
+        "[    9.100000] systemd[1]: Reached target multi-user.target - Multi-User System.",
+        "[    9.200000] systemd[1]: Started Serial Getty on ttyS0.",
+        "yuchenOS login: ",
+    ])
+
+
+def _log_oops_soft() -> str:
+    """Oops：进程级异常，未必整机崩溃。"""
+    return "\n".join([
+        "SeaBIOS (version 1.17.0)",
+        "[    0.000000] Linux version 7.4.0-rc4-yuchen",
+        "[    2.433233] stage: 00-mount-proc-sys-dev ok",
+        "[    3.100000] Oops: 0002 [#1] SMP PTI",
+        "[    3.100500] CPU: 0 PID: 99 Comm: yuchen-probe Not tainted",
+        "[    3.101000] Call Trace:",
+        "[    3.101100]  ? yuchen_probe_device+0x142/0x3a0",
+        "[    3.101200]  do_one_initcall+0x63/0x340",
+        "[    9.100000] systemd[1]: Reached target multi-user.target - Multi-User System.",
+    ])
+
+
+def _log_warn_before_userspace() -> str:
+    """WARN 出现在到达用户空间之前 → UNHEALTHY（不是 BROKEN）。"""
+    return "\n".join([
+        "SeaBIOS (version 1.17.0)",
+        "[    0.000000] Linux version 7.4.0-rc4-yuchen",
+        "[    2.433233] stage: 00-mount-proc-sys-dev ok",
+        "[    3.000000] WARNING: CPU: 0 PID: 1 at kernel/printk/printk.c:2102 vprintk_emit+0x1a/0x20",
+        "[    3.100000] Call Trace:",
+        "[    3.101000]  ? __warn+0x91/0x100",
+    ])
+
+
 def _write(text: str, suffix: str = ".log") -> str:
     fd, path = tempfile.mkstemp(suffix=suffix, prefix="bootdiag_")
     with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -283,6 +348,140 @@ def test_real_log_regression():
     print(f"[11] ✓ 实测日志端到端回归通过（{d.detail}）")
 
 
+def test_warn_soft_degrades_healthy():
+    """核心断言：WARN 不中断启动，但必须把 HEALTHY 降级为 DEGRADED。"""
+    rep = _diag(_log_warn_soft())
+    cats = [d.category for d in rep.diagnoses]
+    assert "WARN_ON" in cats, f"未识别出 WARN 告警：{cats}"
+
+    d = next(x for x in rep.diagnoses if x.category == "WARN_ON")
+    assert d.nature == "soft", f"WARN 性质应为 soft，实际 {d.nature}"
+
+    # 引导链路照常走完了
+    assert rep.reached_userspace, "应识别出已到达 multi-user.target"
+    # 但内核报告了缺陷 → 不能判 HEALTHY
+    assert rep.health == "DEGRADED", \
+        f"WARN 软告警应降级为 DEGRADED，实际 {rep.health}"
+
+    # 硬失败集合不应包含软告警
+    assert not rep.hard_failures, \
+        f"软告警不应混入硬失败：{[x.category for x in rep.hard_failures]}"
+    assert rep.soft_failures, "应能单独取到软告警集合"
+    print("[12] ✓ WARN 软告警：识别 + 降级 DEGRADED（不误判为 HEALTHY）")
+
+
+def test_warn_coordinate_and_call_trace():
+    """第 24 章：WARN 坐标（文件:行号 + 符号 + 偏移）+ Call Trace 栈。"""
+    rep = _diag(_log_warn_soft())
+
+    coords = rep.warn_coordinates
+    assert coords, "应解出 WARN 告警坐标"
+    c = coords[0]
+    assert c["file"] == "kernel/sched/core.c", f"文件解析错误：{c}"
+    assert c["line"] == 1234, f"行号解析错误：{c}"
+    assert c["sym"] == "warn_smp_preempt", f"符号解析错误：{c}"
+    assert c["off"] == "0x73", f"偏移解析错误：{c}"
+    assert c.get("cpu") == 0 and c.get("pid") == 1234, f"CPU/PID 解析错误：{c}"
+
+    # 调用栈应被提取到（注意内核会插若干行，栈不在告警行的下一行）
+    d = next(x for x in rep.diagnoses if x.category == "WARN_ON")
+    assert "调用栈" in d.detail, f"详情应含调用栈：{d.detail}"
+    # 关键：内核按「内层在前」打印栈，业务帧在栈底。
+    # 必须跳过内核样板帧（dump_stack_lvl/__warn/__pfx_*）与通用入口帧
+    # （do_one_initcall），直接指出调用入口帧 —— 那才是问题所在。
+    assert "调用入口帧" in d.detail, f"详情应指出调用入口帧：{d.detail}"
+    assert "yuchen_probe_device" in d.detail, \
+        f"应指向业务函数而非样板帧：{d.detail}"
+    assert "调用入口帧 dump_stack_lvl" not in d.detail, \
+        f"样板帧不应被当成入口帧：{d.detail}"
+    assert "调用入口帧 do_one_initcall" not in d.detail, \
+        f"通用内核入口不应被当成入口帧：{d.detail}"
+
+    # 栈帧应作为补充证据行指回原文
+    frame_lines = [n for n, _ in d.evidence]
+    assert any(n > 8 for n in frame_lines), \
+        f"应收集到告警行之后的栈帧行：{d.evidence}"
+    print("[13] ✓ WARN 坐标 + Call Trace：文件/行号/符号/偏移全部解出")
+
+
+def test_oops_is_soft_not_hard():
+    """Oops 是进程级异常 → 软告警，不是硬失败。"""
+    rep = _diag(_log_oops_soft())
+    cats = [d.category for d in rep.diagnoses]
+    assert "KERNEL_OOPS" in cats, f"未识别出 Oops：{cats}"
+    assert "PANIC" not in cats, f"Oops 不应被当成整机 panic：{cats}"
+    d = next(x for x in rep.diagnoses if x.category == "KERNEL_OOPS")
+    assert d.nature == "soft", f"Oops 性质应为 soft，实际 {d.nature}"
+    assert rep.health == "DEGRADED", f"实际 {rep.health}"
+    print("[14] ✓ Oops 归为软告警（与 Kernel panic 区分）")
+
+
+def test_panic_still_hard():
+    """回归：Kernel panic 仍是硬失败，不能被新规则吞掉。"""
+    rep = _diag(_log_panic())
+    cats = [d.category for d in rep.diagnoses]
+    assert "PANIC" in cats, f"panic 仍应识别：{cats}"
+    assert rep.hard_failures, "panic 应计入硬失败"
+    assert rep.health == "BROKEN", f"实际 {rep.health}"
+    print("[15] ✓ Kernel panic 仍为硬失败（软告警规则未误伤）")
+
+
+def test_warn_before_userspace_unhealthy():
+    """WARN 但没到用户空间 → UNHEALTHY（不是 BROKEN，因为没有硬失败）。"""
+    rep = _diag(_log_warn_before_userspace())
+    assert not rep.reached_userspace
+    assert rep.health == "UNHEALTHY", f"实际 {rep.health}"
+    print("[16] ✓ WARN（未到用户空间）→ UNHEALTHY")
+
+
+def test_cli_shell_soft_contract():
+    """CLI --shell 必须暴露软告警与告警坐标。"""
+    path = _write(_log_warn_soft())
+    try:
+        out = subprocess.run(
+            [sys.executable, "-m", "core.bootdiag", path, "--shell"],
+            capture_output=True, text=True,
+            cwd=os.path.join(os.path.dirname(__file__), ".."),
+        )
+        # 软告警 = 非致命 → 退出码 1
+        assert out.returncode == 1, f"软告警应返回 1，实际 {out.returncode}"
+        env = {}
+        for line in out.stdout.strip().splitlines():
+            if "=" in line:
+                k, v = line.split("=", 1)
+                env[k] = v.strip("'")
+        assert env.get("HEALTH") == "DEGRADED", f"HEALTH 契约不符：{env}"
+        assert "WARN_ON" in env.get("SOFT", ""), f"SOFT 契约不符：{env}"
+        assert env.get("HARD") == "-", f"软告警不应进 HARD：{env}"
+        assert env.get("WARN_COORD") == "kernel/sched/core.c:1234", \
+            f"WARN_COORD 契约不符：{env}"
+    finally:
+        os.unlink(path)
+    print("[17] ✓ CLI --shell 暴露 SOFT / WARN_COORD 契约")
+
+
+def test_no_false_positive_on_healthy_log():
+    """回归：正常日志里 systemd 的措辞不能被误判成 WARN。
+
+    'WARNING' 这个词在 systemd/用户空间日志里很常见，
+    但内核 WARN 的格式是 `at 文件:行号` —— 规则必须要求这个坐标。
+    """
+    log = "\n".join([
+        "SeaBIOS (version 1.17.0)",
+        "[    0.000000] Linux version 7.4.0-rc4-yuchen",
+        "[    4.055797] systemd[1]: systemd 257.13 running in system mode",
+        "systemd[1]: WARNING: The unit file, source configuration file or drop-in of foo.service changed on disk.",
+        "yuchen-installer[1200]: WARNING: disk /dev/sdb looks busy, please check manually",
+        "[    9.100000] systemd[1]: Reached target multi-user.target - Multi-User System.",
+    ])
+    rep = _diag(log)
+    cats = [d.category for d in rep.diagnoses]
+    assert "WARN_ON" not in cats, \
+        f"用户空间的 WARNING 措辞不应被当成内核 WARN：{cats}"
+    assert rep.health == "HEALTHY", f"实际 {rep.health}"
+    print("[18] ✓ 不误判：用户空间 WARNING 措辞不触发内核告警规则")
+
+
 if __name__ == "__main__":
     test_healthy()
     test_media_overrun_and_degraded()
@@ -295,4 +494,11 @@ if __name__ == "__main__":
     test_empty_and_unreadable()
     test_cli_shell_contract()
     test_real_log_regression()
+    test_warn_soft_degrades_healthy()
+    test_warn_coordinate_and_call_trace()
+    test_oops_is_soft_not_hard()
+    test_panic_still_hard()
+    test_warn_before_userspace_unhealthy()
+    test_cli_shell_soft_contract()
+    test_no_false_positive_on_healthy_log()
     print("\n=== 启动阶段诊断器全部自测通过 ✓ ===")

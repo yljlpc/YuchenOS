@@ -23,6 +23,77 @@ import subprocess
 from dataclasses import dataclass, field, asdict
 from typing import Optional
 
+from . import libcabi, wayland
+
+
+@dataclass
+class AbiPreflight:
+    """C 库 ABI 预检结果。
+
+    **这是安装器唯一能拦住「装完才炸」的一类问题。**
+
+    ABI 冲突的表现是：文件复制全部成功、rsync 无报错、grub-install 成功、
+    systemctl set-default 成功 —— 直到用户双击某个程序，
+    才弹出「version `GLIBC_2.38' not found」。
+
+    所以必须在**写盘前**拦住。
+    """
+    ok: bool = True
+    target_libc: str = ""          # 目标 libc 类型（glibc/musl/unknown）
+    target_max: str = ""           # 目标 ABI 能力上限
+    conflicts: list = field(default_factory=list)   # 不兼容二进制清单
+    missing_versions: list = field(default_factory=list)
+    note: str = ""
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+def abi_preflight(source_rootfs: str, target_root: str = "") -> AbiPreflight:
+    """在写盘前检查 rootfs 里二进制的 C 库 ABI 地板。
+
+    source_rootfs : 待安装的 rootfs 目录（载荷）
+    target_root   : 目标系统根（已挂载的根分区）。为空则用载荷自身的 libc
+                   作为基准 —— 此时检查的是「载荷自洽性」。
+
+    做法：
+      1. 探测**目标**的 libc 能力（它提供哪些 GLIBC_x.y）
+      2. 扫描**载荷**里每个 ELF 二进制要求哪些 GLIBC_x.y
+      3. 差集 = 装完就崩的清单
+    """
+    pf = AbiPreflight()
+    if not source_rootfs or not os.path.isdir(source_rootfs):
+        pf.ok = False
+        pf.note = f"载荷路径不存在或不可读: {source_rootfs}"
+        return pf
+
+    baseline = target_root if target_root and os.path.isdir(target_root) \
+        else source_rootfs
+    libc = libcabi.detect_libc(baseline)
+    pf.target_libc = libc.kind
+    pf.target_max = libc.max_version
+
+    if libc.kind == "unknown":
+        # 目标 libc 探测不到 → 无法判定，但**不能**因此放行未知风险。
+        # 保守处理：报告 warning，不阻断（阻断会让 live 环境无法安装）。
+        pf.ok = True
+        pf.note = ("未能探测到目标系统的 C 库，跳过 ABI 校验 —— "
+                   "请人工确认载荷与目标的 glibc 版本匹配")
+        return pf
+
+    findings = libcabi.scan_binaries(source_rootfs)
+    if findings:
+        pf.ok = False
+        pf.conflicts = [f.to_dict() for f in findings]
+        pf.missing_versions = sorted({v for f in findings for v in f.missing})
+        pf.note = (
+            f"载荷中有 {len(findings)} 个二进制的 C 库 ABI 地板高于目标"
+            f"（目标 {libc.kind} {libc.max_version or '?'}，"
+            f"缺少 {', '.join(pf.missing_versions) or 'N/A'}）—— "
+            f"这些程序在目标机上启动即失败"
+        )
+    return pf
+
 
 @dataclass
 class InstallPlan:
@@ -37,6 +108,8 @@ class InstallPlan:
     dry_run: bool = True
     actions: list = field(default_factory=list)
     log: list = field(default_factory=list)
+    abi: Optional[AbiPreflight] = None       # 写盘前的 ABI 预检结果
+    wayland: Optional[dict] = None           # 写盘前的 Wayland/musl 就绪度
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -108,12 +181,21 @@ def _config_cmds(plan: InstallPlan) -> list[str]:
 def build_plan(target_root: str, target_efi: str = "",
                target_swap: str = "", source_rootfs: str = "",
                boot_mode: str = "uefi", first_user: str = "",
-               dry_run: bool = True, root_fs: str = "ext4") -> InstallPlan:
+               dry_run: bool = True, root_fs: str = "ext4",
+               target_rootfs_dir: str = "") -> InstallPlan:
     plan = InstallPlan(
         target_root=target_root, target_efi=target_efi, target_swap=target_swap,
         source_rootfs=source_rootfs, boot_mode=boot_mode,
         first_user=first_user, root_fs=root_fs, dry_run=dry_run,
     )
+    # 写盘前的双预检 —— 这是拦住「装完才炸」的唯一时机
+    if source_rootfs:
+        plan.abi = abi_preflight(source_rootfs, target_rootfs_dir)
+        # Wayland/musl 就绪度：glibc 地板与 Wayland 栈是两条独立的风险线，
+        # 前者拦「二进制启动即失败」，后者拦「装完进不了图形会话」。
+        wl_root = target_rootfs_dir if target_rootfs_dir and \
+            os.path.isdir(target_rootfs_dir) else source_rootfs
+        plan.wayland = wayland.probe(wl_root).to_dict()
     plan.actions = (
         _mkfs_cmds(plan) + _copy_cmds(plan) + _grub_cmds(plan) + _config_cmds(plan)
     )
@@ -126,6 +208,23 @@ def execute(plan: InstallPlan, allow_write: bool = False) -> InstallPlan:
         plan.log.extend(plan.actions)
         plan.log.append("== 目标机真执行需 allow_write=True ==")
         return plan
+
+    # ---- 硬拦截：预检有 ABI 冲突时，真写模式必须拒绝 ----
+    # 预览模式只告警（上面已生成命令），真写模式不可放行 ——
+    # 这与磁盘护栏 preview/write 分级处置是同一条纪律。
+    if plan.abi is not None and not plan.abi.ok:
+        plan.log.append("== 拒绝真写：C 库 ABI 预检未通过 ==")
+        plan.log.append(f"   {plan.abi.note}")
+        for c in plan.abi.conflicts:
+            plan.log.append(f"   - {c.get('path', '?')}: "
+                            f"缺 {', '.join(c.get('missing', []))}")
+        return plan
+    if plan.wayland and plan.wayland.get("verdict") == "BLOCKED":
+        # Wayland BLOCKED 是「进不了图形会话」，不是「装完就崩」，
+        # 因此只记警告不硬拦 —— 用户可能装的是无图形服务器版本。
+        plan.log.append("== 警告：Wayland 栈被阻塞 ==")
+        for r in plan.wayland.get("reasons", []):
+            plan.log.append(f"   - {r}")
     import shlex
     for c in plan.actions:
         r = subprocess.run(c, shell=True, capture_output=True, text=True)

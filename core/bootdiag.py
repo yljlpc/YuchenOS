@@ -14,7 +14,28 @@
    - 等条件（waiting）—— 进程在等某个东西（设备就绪、依赖满足）
    - 抢不到 CPU（starvation）—— 进程该跑但拿不到时间片
    - 硬失败（hard failure）—— panic / I/O error / 介质越界
+   - 软告警（soft）—— **内核 WARN 告警：没有中断启动，但明确报告了缺陷**
    - 无进展（no progress）—— 日志不再推进，需要更深的追踪手段
+
+关于软告警为什么必须单列
+------------------------
+第 24 章的核心观察是：「WARN 保留了告警位置与调用栈，解码它还需要匹配的构建对象。」
+
+内核 `WARN_ON()` 打出的告警长这样：
+
+    [   12.345678] WARNING: CPU: 0 PID: 1 at kernel/sched/core.c:1234 warn_smp_preempt+0x73/0x100
+    [   12.345681] Call Trace:
+    [   12.345683]  dump_stack_lvl+0x48/0x60
+    [   12.345684]  ? __warn+0x91/0x100
+
+**它不中断启动**，系统照样走到 multi-user.target。只看「是否到达用户空间」会判成
+PASS —— 但内核明确报告了一个缺陷，这跟「引导完成 ≠ 系统健康」是同一个陷阱。
+所以软告警必须让健康度从 HEALTHY 降级为 DEGRADED。
+
+两个容易踩的坑：
+  1. `WARN_ON_ONCE` **只打印一次**。出现次数少 ≠ 问题不严重，不能按行数判严重度。
+  2. `at file:line` 已经由内核解码好了；再往下的 `+0x73/0x100` 偏移要靠
+     **与该内核同一次构建**的 vmlinux + Module.symvers 才能解出符号名。
 
 注意（踩过的坑）
 ----------------
@@ -137,6 +158,31 @@ STAGE_RULES = {
     "l4t": STAGE_RULES_L4T,
 }
 
+# ---------------------------------------------------------------------------
+# L4T 故障定位表（来自《从上电到 Ubuntu：完整梳理 Jetson 启动链路》第 9 篇）
+#
+# 按「最后成功到达的阶段」映射排查方向。核心纪律：启动阶段之间存在依赖，
+# 前一阶段的错误会让后续阶段无法运行 —— 所以先定位**最后一个成功的阶段**，
+# 再看它向下一阶段移交的组件与配置。
+# ---------------------------------------------------------------------------
+L4T_FAULT_DIRECTION = {
+    "BOOTROM": "上电后无启动迹象 → 查电源、启动介质、BootROM；核对 BR-BCT 启动配置",
+    "MB1": "进不了后续固件阶段 → 查 MB1、MB2、Memory BCT、DDR 初始化（pinmux/PMIC/SDRAM）",
+    "MB2": "进不了后续固件阶段 → 查 MB2 运行变体（主机/CCPLEX）与板卡识别信息",
+    "TEE": "进不了 UEFI → 查 BL31/OP-TEE 安全世界初始化",
+    "UEFI": "能进 UEFI 但起不了系统 → 查启动模式、启动设备、extlinux.conf 的 FDT/LINUX 项",
+    "L4T-LAUNCHER": "能进 UEFI 但起不了系统 → 查 L4TLauncher 的内核/DTB/initrd 选择与启动模式",
+    "KERNEL": "内核起不了 rootfs → 查 root 参数、存储驱动、文件系统；panic 则查内核初始化与 init 程序",
+    "SYSTEMD": "进了用户空间但服务起不来 → 查 systemd Unit、服务依赖与日志",
+    "TARGET": "已达到 target → 查启动后残留错误（见 bootdiag 软/硬失败与 timingdiag）",
+}
+
+
+def l4t_fault_advice(last_stage_name: str) -> str:
+    """给定最后成功的 L4T 阶段名，返回排查方向。"""
+    return L4T_FAULT_DIRECTION.get(last_stage_name,
+                                   "按「最后成功阶段 → 它向下一阶段移交的组件」顺序排查")
+
 
 # ---------------------------------------------------------------------------
 # 失败分类规则
@@ -183,9 +229,11 @@ FAILURE_RULES: tuple = (
     FailureRule(
         "PANIC",
         "内核级硬失败",
-        r"Kernel panic|Unable to handle kernel|Oops:|BUG:",
+        # 只认真正的整机停止。注意 "Oops:" 不在这里 ——
+        # Oops 是进程级异常，系统通常还能继续跑，归到软告警 KERNEL_OOPS。
+        r"Kernel panic",
         "hard",
-        "内核 panic。往前找最后一条非错误日志定位 panic 前的上下文；"
+        "内核 panic —— 整机停止。往前找最后一条非错误日志定位 panic 前的上下文；"
         "常见成因是设备树/驱动不匹配或内存布局错误。",
     ),
     FailureRule(
@@ -244,7 +292,149 @@ FAILURE_RULES: tuple = (
         "systemd 的磁盘/分区生成器失败，通常是根设备不可读或分区表无法解析。"
         "结合同一时刻的 I/O 错误一起看。",
     ),
+    # ------------------------------------------------------------------
+    # 软告警：不中断启动，但内核明确报告了缺陷
+    # ------------------------------------------------------------------
+    FailureRule(
+        "WARN_ON",
+        "内核 WARN 告警（未中断启动）",
+        # 内核 WARN_ON 的标准格式：
+        #   WARNING: CPU: 0 PID: 1234 at kernel/foo.c:123 bar+0x1a/0x20
+        # 另有一批 WARN 变体不带 CPU/PID 前缀（如 WARN_ON_ONCE 首次打印）。
+        r"WARNING: (CPU: \d+ PID: \d+ )?at \S+:\d+",
+        "soft",
+        "内核 WARN 告警。系统没有因此中断，但内核明确报告了一处缺陷 —— "
+        "这不是「正常现象」。告警行里的 `at 文件:行号` 已被内核解码，"
+        "后面的 `+0x偏移/0x大小` 需要与该内核**同一次构建**的 vmlinux 与 "
+        "Module.symvers 才能解出符号名。核对引导日志里 `Kernel version` 与 "
+        "实际加载的 vmlinux 是否同一构建，否则符号会张冠李戴。"
+        "注意 WARN_ON_ONCE 只打印一次，出现次数少不代表问题轻。",
+    ),
+    FailureRule(
+        "KERNEL_OOPS",
+        "内核 Oops（进程级异常，未必整机崩溃）",
+        # 精确匹配，避免与 STARVATION 规则的 "BUG: soft lockup" / "BUG: hung task"
+        # 撞车 —— 那两条是调度停滞，不是 Oops。
+        # 一行日志同时命中 hard 与 soft 两条规则会让健康度自相矛盾。
+        r"Oops:|Unable to handle kernel|BUG: kernel BUG at|"
+        r"BUG: unable to handle page fault",
+        "soft",
+        "内核 Oops/BUG。Oops 通常杀掉当前进程但不必然整机崩溃，"
+        "与 Kernel panic 的处置不同。往前找告警行（WARNING 行带 "
+        "`at 文件:行号`），调用栈紧随其后的 `Call Trace:` 段里给出了"
+        "出错路径 —— 从那里往回读第一个属于你自己的函数。",
+    ),
 )
+
+
+# ---------------------------------------------------------------------------
+# 内核 WARN 坐标解析（第 24 章）
+# ---------------------------------------------------------------------------
+# WARNING: CPU: 0 PID: 1234 at kernel/sched/core.c:1234 warn_smp_preempt+0x73/0x100
+_RE_WARN_COORD = re.compile(
+    r"WARNING:\s*(?:CPU:\s*(?P<cpu>\d+)\s+PID:\s*(?P<pid>\d+)\s+)?"
+    r"at\s+(?P<file>[^\s:]+):(?P<line>\d+)\s+"
+    r"(?P<sym>[A-Za-z_][\w\.]*)(?:\+(?P<off>0x[0-9a-f]+)/(?P<size>0x[0-9a-f]+))?"
+)
+
+# 调用栈帧：  ? warn_smp_preempt+0x73/0x100
+# 注意：帧行带内核时间戳前缀，实际形态是
+#   [   12.345683]  dump_stack_lvl+0x48/0x60
+# 所以匹配前必须先剥掉 "[   12.345683] " 这一段。
+_RE_CALL_TRACE_FRAME = re.compile(
+    r"^\s*\??\s*(?P<sym>[A-Za-z_][\w\.]*)\+"
+    r"(?P<off>0x[0-9a-f]+)/(?P<size>0x[0-9a-f]+)"
+)
+
+# Call Trace 段落的起止标记
+_RE_CALL_TRACE_START = re.compile(r"^\s*(?:<TASK>|Call Trace:)", re.I)
+
+# 内核时间戳前缀（与 _TS_RE 同源，但这里要的是"剥掉"而不是"解析出"）
+_RE_TS_PREFIX = re.compile(r"^\s*\[\s*\d+\.\d+\]\s*")
+
+# 内核 WARN 机制的样板帧 —— 每个告警都一样，是噪声。
+_NOISE_FRAMES = (
+    "dump_stack_lvl", "dump_stack", "show_stack", "__warn", "__pfx_",
+    "warn_smp_preempt", "warn_smp", "printk", "vprintk", "vprintk_emit",
+    "vprintk_store", "__stack_trace", "__print", "panic", "die", "oops",
+    "bug_handler", "default_print", "printk_safe", "__printk",
+)
+
+# 通用内核入口帧 —— 栈的最外层，表示"从哪儿进来的"，不是业务代码。
+_CORE_ENTRY_FRAMES = (
+    "do_one_initcall", "ret_from_fork", "entry_SYSCALL_64", "ret_from_fork_asm",
+    "process_one_work", "kthread", "start_kernel", "kernel_init",
+    "run_init_process", "do_execveat_common", "execve",
+)
+
+
+def parse_warn_coordinate(line: str) -> Optional[dict]:
+    """从一条 WARN 行解出「第 24 章的告警坐标」。
+
+    观察关系：触发条件 → WARN 坐标 → 模块/节偏移 → 匹配符号 → 源码行
+
+    返回 None 表示该行不是可解码的 WARN 行。
+    字典字段：
+        cpu/pid    告警发生的 CPU 与进程号（部分变体没有）
+        file/line  内核已解码好的源码位置
+        sym        告警点所在函数（带 +0x偏移 时 sym 为裸符号名）
+        off/size   指令偏移与函数大小（需匹配构建才能解符号）
+    """
+    m = _RE_WARN_COORD.search(line)
+    if not m:
+        return None
+    d = m.groupdict()
+    out = {
+        "file": d.get("file") or "",
+        "line": int(d.get("line") or 0),
+        "sym": d.get("sym") or "",
+        "off": d.get("off") or "",
+        "size": d.get("size") or "",
+    }
+    if d.get("cpu") is not None:
+        out["cpu"] = int(d["cpu"])
+    if d.get("pid") is not None:
+        out["pid"] = int(d["pid"])
+    return out
+
+
+def parse_call_trace(lines: List[str], start: int, max_frames: int = 8) -> List[tuple]:
+    """从 start 行之后提取 Call Trace 调用栈帧。
+
+    内核在 WARN/Oops 之后打印：
+        [   12.345681] Call Trace:
+        [   12.345682]  <TASK>
+        [   12.345683]  dump_stack_lvl+0x48/0x60
+        [   12.345684]  ? __warn+0x91/0x100
+
+    返回 [(符号, 偏移, 大小, 行号)]，最多 max_frames 帧。
+    找不到 Call Trace 段时返回空列表（不报错 —— 变体日志可能没有栈）。
+
+    注意：帧行带内核时间戳前缀，必须先剥掉 "[   12.345683] " 再匹配。
+    """
+    frames: List[tuple] = []
+    started = False
+    for idx in range(start, min(start + 40, len(lines))):
+        raw = lines[idx]
+        # 剥掉内核时间戳前缀，只留消息正文
+        body = _RE_TS_PREFIX.sub("", raw)
+        if _RE_CALL_TRACE_START.match(body):
+            started = True
+            continue
+        if not started:
+            continue
+        m = _RE_CALL_TRACE_FRAME.match(body)
+        if m:
+            frames.append((m.group("sym"), m.group("off"), m.group("size"), idx + 1))
+            if len(frames) >= max_frames:
+                break
+            continue
+        # 栈帧之间的空行/杂项行跳过，但一旦遇到新的段落标题就结束
+        if body.strip() == "":
+            continue
+        if body.lstrip().startswith("---[ end trace"):
+            break
+    return frames
 
 
 # ---------------------------------------------------------------------------
@@ -281,6 +471,7 @@ class Diagnosis:
             "waiting": "等条件",
             "starvation": "抢不到 CPU",
             "hard": "硬失败",
+            "soft": "软告警",
             "unknown": "性质未知",
         }.get(self.nature, self.nature)
 
@@ -314,6 +505,35 @@ class BootReport:
         return [d for d in self.diagnoses if d.nature == "hard"]
 
     @property
+    def soft_failures(self) -> List[Diagnosis]:
+        """软告警：没有中断启动，但内核明确报告了缺陷。
+
+        第 24 章的核心价值就在这里 —— WARN_ON 告警不打则已中断，
+        但它带着**告警坐标**（文件:行号 + 符号 + 偏移）。
+        只看「是否到达 multi-user.target」会把它判成 PASS。
+        """
+        return [d for d in self.diagnoses if d.nature == "soft"]
+
+    @property
+    def warn_coordinates(self) -> List[dict]:
+        """所有可解码的 WARN 坐标（供人工定位到源码行）。"""
+        out: List[dict] = []
+        for d in self.soft_failures:
+            for n, t in d.evidence:
+                c = parse_warn_coordinate(t)
+                if c:
+                    c["line_no"] = n
+                    c["category"] = d.category
+                    out.append(c)
+                    break
+        return out
+
+    @property
+    def starvation_failures(self) -> List[Diagnosis]:
+        """抢不到 CPU 类的失败。"""
+        return [d for d in self.diagnoses if d.nature == "starvation"]
+
+    @property
     def health(self) -> str:
         """系统健康度判定。
 
@@ -326,11 +546,43 @@ class BootReport:
         坏 ISO 判成 PASS。**
 
         DEGRADED 就是专门标记这类「引导链路走完、但系统在持续报错」的假阳性。
+
+        软告警同样能把 HEALTHY 降级为 DEGRADED：内核 WARN 不会中断启动，
+        但它明确报告了一处缺陷 —— 判成 HEALTHY 等于把「内核说了有问题」
+        当成「内核说没问题」。
+
+        矩阵（列 = 是否到达用户空间）：
+
+            | 失败性质       | 到用户空间 | 未到用户空间 |
+            |----------------|-----------|--------------|
+            | hard 硬失败    | DEGRADED  | BROKEN       |
+            | starvation     | DEGRADED  | BROKEN       |
+            | soft 软告警    | DEGRADED  | UNHEALTHY    |
+            | waiting 等条件 | DEGRADED  | UNHEALTHY    |
+            | 无             | HEALTHY   | UNKNOWN      |
+
+        两处关键取舍：
+        1. **soft 告警能把 HEALTHY 降级成 DEGRADED** —— 内核 WARN 不会中断
+           启动，但内核明确报告了缺陷。
+        2. **starvation 在未到用户空间时判 BROKEN 而不是 UNHEALTHY** ——
+           CPU 卡死（soft lockup / hung task / rcu stall）不会自己恢复，
+           引导实际上已经中断。UNHEALTHY 留给「还可能在等条件」的等待类。
         """
-        if self.hard_failures:
-            return "DEGRADED" if self.reached_userspace else "BROKEN"
+        hard = self.hard_failures
+        starve = self.starvation_failures
+        soft = self.soft_failures
+        waiting = [d for d in self.diagnoses if d.nature == "waiting"]
+
         if self.reached_userspace:
+            if hard or starve or soft or waiting:
+                return "DEGRADED"
             return "HEALTHY"
+
+        # 未到达用户空间
+        if hard or starve:
+            return "BROKEN"
+        if soft or waiting:
+            return "UNHEALTHY"
         # 只有「明确的非致命失败」才算 UNHEALTHY；
         # NO_PROGRESS 性质是 unknown（判不出来），不该降级为 UNHEALTHY ——
         # 「不知道」和「明确不健康」是两回事，混淆会误导排查方向。
@@ -371,6 +623,8 @@ class BootReport:
                 {"stage": s, "line": ln, "last_log": last}
                 for s, ln, last in self.stage_stalls
             ],
+            "soft_failures": [d.category for d in self.soft_failures],
+            "warn_coordinates": self.warn_coordinates,
             "diagnoses": [
                 {
                     "category": d.category,
@@ -514,6 +768,14 @@ def _classify(lines: List[str]) -> List[Diagnosis]:
                 if n not in have:
                     evidence.append((n, t))
             evidence.sort(key=lambda x: x[0])
+        elif rule.category in ("WARN_ON", "KERNEL_OOPS"):
+            # 告警坐标 + 调用栈：这是 WARN 最有价值的部分（第 24 章）
+            detail, extra_evidence = _quantify_warn(lines, evidence)
+            have = {n for n, _ in evidence}
+            for n, t in extra_evidence:
+                if n not in have:
+                    evidence.append((n, t))
+            evidence.sort(key=lambda x: x[0])
         out.append(Diagnosis(
             category=rule.category,
             title=rule.title,
@@ -522,10 +784,90 @@ def _classify(lines: List[str]) -> List[Diagnosis]:
             evidence=evidence,
             detail=detail,
         ))
-    # 严重度排序：硬失败在前，性质未知的在后
-    order = {"hard": 0, "starvation": 1, "waiting": 2, "unknown": 3}
+    # 严重度排序：硬失败在前，软告警次之，性质未知的在后
+    order = {"hard": 0, "soft": 1, "starvation": 2, "waiting": 3, "unknown": 4}
     out.sort(key=lambda d: order.get(d.nature, 9))
     return out
+
+
+def _quantify_warn(lines: List[str], evidence: List[tuple]) -> tuple:
+    """从 WARN 行解出告警坐标，并抓取紧随其后的 Call Trace 栈帧。
+
+    内核打印格式：
+        [   12.345678] WARNING: CPU: 0 PID: 1 at kernel/sched/core.c:1234 warn+0x73/0x100
+        [   12.345681] Call Trace:
+        [   12.345683]  dump_stack_lvl+0x48/0x60
+        [   12.345684]  ? __warn+0x91/0x100
+
+    返回 (量化描述, 补充证据行)
+    """
+    hit_lines = {n for n, _ in evidence}
+    for n, text in evidence:
+        coord = parse_warn_coordinate(text)
+        if not coord:
+            continue
+        parts = [f"告警坐标 {coord['file']}:{coord['line']}"]
+        if coord.get("sym"):
+            sym = coord["sym"]
+            if coord.get("off"):
+                sym += f"+{coord['off']}/{coord.get('size') or '?'}"
+            parts.append(f"符号 {sym}")
+        if "cpu" in coord:
+            parts.append(f"CPU {coord['cpu']} PID {coord.get('pid', '?')}")
+
+        # Call Trace 栈：从告警行往后找（内核在告警与栈之间会插若干行）
+        frames = parse_call_trace(lines, n - 1, max_frames=24)
+        extra: List[tuple] = []
+        if frames:
+            # 内核按「内层在前」打印栈，所以业务/驱动帧在**栈底**。
+            # 反转成「外层在前」后，从最外层往里找第一个非内核入口帧
+            # —— 那就是"是谁调用到了出问题的内核路径"。
+            entry = _find_call_entry(frames)
+            if entry:
+                parts.append(f"调用入口帧 {entry[0]}+{entry[1]}（行 {entry[3]}）")
+            else:
+                parts.append("调用栈（未区分出入口帧）")
+            # 展示时按外层在前（与常规 backtrace 阅读方向一致）
+            syms = " ← ".join(f[0] for f in reversed(frames[:6]))
+            parts.append(f"调用栈（外→内）{syms}")
+            # 证据行取栈底几帧（最接近业务代码的那些）
+            for sym, off, size, ln in reversed(frames[-4:]):
+                if ln not in hit_lines:
+                    extra.append((ln, lines[ln - 1].strip()))
+            extra.sort(key=lambda x: x[0])
+        else:
+            parts.append("（未捕获到 Call Trace 段）")
+        return "  |  ".join(parts), extra
+    return "", []
+
+
+def _find_call_entry(frames: List[tuple]) -> Optional[tuple]:
+    """从调用栈里定位「调用入口帧」。
+
+    输入是内核原始顺序（**内层在前**）。返回栈底第一个既不是 WARN 样板帧、
+    也不是通用内核入口帧的帧 —— 它代表"谁调用进来触发了这条路径"。
+
+    为什么不能简单取栈顶：栈顶是 dump_stack_lvl / __warn 这类样板，
+    每个告警都一样，没有信息量。
+    为什么不能简单取栈底：栈底是 do_one_initcall / ret_from_fork 这类
+    通用内核入口，也不指向具体代码。
+    """
+    for f in reversed(frames):
+        sym = f[0]
+        if _is_noise_frame(sym) or _is_core_entry_frame(sym):
+            continue
+        return f
+    return None
+
+
+def _is_noise_frame(sym: str) -> bool:
+    """判断某个栈帧是否属于内核 WARN 机制的样板噪声。"""
+    return any(sym.startswith(p) for p in _NOISE_FRAMES)
+
+
+def _is_core_entry_frame(sym: str) -> bool:
+    """判断某个栈帧是否属于通用内核入口（栈的最外层）。"""
+    return any(sym.startswith(p) for p in _CORE_ENTRY_FRAMES)
 
 
 def _quantify_overrun(lines: List[str], evidence: List[tuple]) -> tuple:
@@ -639,7 +981,22 @@ def format_report(rep: BootReport, max_evidence: int = 6) -> str:
         L.append("     ⚠ 引导链路已走完（到达用户空间目标），但检测到硬失败特征。")
         L.append("       这类 ISO 用「是否到达 multi-user.target」来判定会误判为 PASS，")
         L.append("       必须结合硬失败特征一起判。")
+    if rep.soft_failures and not rep.hard_failures:
+        L.append("     ⚠ 未见硬失败，但内核报告了软告警（WARN/Oops）。")
+        L.append("       WARN 不会中断启动 —— 只看「是否到达用户空间」同样会误判为 PASS。")
     L.append("")
+
+    # ---- 内核告警坐标 ----
+    coords = rep.warn_coordinates
+    if coords:
+        L.append("【内核告警坐标】")
+        for c in coords:
+            loc = f"{c.get('file', '?')}:{c.get('line', '?')}"
+            sym = c.get("sym") or "?"
+            off = f"+{c['off']}/{c.get('size') or '?'}" if c.get("off") else ""
+            L.append(f"  ⚠ {loc}  {sym}{off}   (日志行 {c.get('line_no', '?')})")
+        L.append("     坐标已由内核解码；+偏移 需与本次构建的 vmlinux/Module.symvers 对齐")
+        L.append("")
 
     # ---- 阶段时间线 ----
     L.append("【阶段时间线】")
@@ -727,14 +1084,21 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
             "HEALTH": rep.health,
             "HEALTH_CN": rep.health_cn,
             "HARD": ",".join(d.category for d in rep.hard_failures) or "-",
+            "SOFT": ",".join(d.category for d in rep.soft_failures) or "-",
             "CATEGORIES": ",".join(d.category for d in rep.diagnoses) or "-",
             "REACHED_USERSPACE": "1" if rep.reached_userspace else "0",
             "LAST_STAGE": (rep.last_ok_stage.stage.title if rep.last_ok_stage else "-"),
             "MISSING": ",".join(s.title for s in rep.missing_stages) or "-",
         }
+        # 首个告警坐标：文件:行号 —— 给 CI/回归脚本一个可直接跳转的位置
+        coords = rep.warn_coordinates
+        vals["WARN_COORD"] = (
+            f"{coords[0].get('file', '?')}:{coords[0].get('line', '?')}"
+            if coords else "-"
+        )
         for k, v in vals.items():
             print(f"{k}={shlex.quote(v)}")
-        # 退出码语义：0=健康 1=非致命失败 2=有硬失败
+        # 退出码语义：0=健康 1=非致命失败（含软告警） 2=有硬失败
         if rep.hard_failures:
             return 2
         return 1 if rep.diagnoses else 0
