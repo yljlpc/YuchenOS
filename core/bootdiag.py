@@ -324,6 +324,70 @@ FAILURE_RULES: tuple = (
         "`at 文件:行号`），调用栈紧随其后的 `Call Trace:` 段里给出了"
         "出错路径 —— 从那里往回读第一个属于你自己的函数。",
     ),
+    # ------------------------------------------------------------------
+    # 安全模块（LSM）能力降级（来自 LSM 静态调用重构拆解）
+    # ------------------------------------------------------------------
+    # LSM 框架本身不 panic —— 模块 init() 失败只打一条 WARN，内核继续启动。
+    # 但「配置里写了某安全模块却起不来」= 安全边界收窄，是能力降级信号，
+    # 不是可忽略噪声。典型 dmesg 行：
+    #   LSM: selinux failed to initialize
+    #   Security framework initializing: ...
+    # 注意区分：这是「声明的模块没起来」（降级），不是「框架未编译」（CONFIG_SECURITY=n，
+    # 那是预期的 fail-open，不算缺陷）。所以只匹配 "failed to initialize" 这种明确的失败措辞。
+    FailureRule(
+        "LSM_INIT_FAIL",
+        "安全模块（LSM）初始化失败（安全能力降级）",
+        r"LSM:\s+\w+\s+failed to initialize|"
+        r"security:.*failed to initialize|security:\s+\w+\s+failed",
+        "soft",
+        "LSM 模块 init() 失败 —— 框架层不 panic（设计上只 WARN 后继续启动），"
+        "但配置里启用的安全模块没起来，等于 MAC 层保护缺失。"
+        "排障三件套：核对 /sys/kernel/security/lsm 的 active 列表、"
+        "启动日志里的 `initializing lsm=...`、以及 lsm.debug 参数。"
+        "常见根因：模块被互斥静默禁用（如 SELinux 与 AppArmor 同时出现），"
+        "或 blob 越界。这与「引导完成 ≠ 系统健康」是同一类软缺陷。",
+    ),
+    # ------------------------------------------------------------------
+    # 内存 / 进程管理软缺陷（来自 OOM 与 fork 失败的启动诊断萃取）
+    #
+    # 这些行不中断启动（内核 OOM killer 杀掉一个进程后系统继续跑），
+    # 但「看着绿了其实烂着」——已有一个进程因内存耗尽被杀、或进程创建
+    # 已失败。是能力降级信号，不是可忽略噪声。
+    # ------------------------------------------------------------------
+    FailureRule(
+        "OOM_KILL",
+        "内存耗尽触发 OOM killer（已杀掉一个进程）",
+        # 内核 oom_kill 的明确措辞（新旧内核两种）：
+        #   Out of memory: Killed process 1234 (sshd) total-ss:4096kB
+        #   oom-kill:constraint=CONSTRAINT_NONE,totalpages=...
+        r"Out of memory: Killed process \d+|oom-kill:constraint=|"
+        r"Memory cgroup out of memory: Killed process \d+",
+        "soft",
+        "内存耗尽，内核 OOM killer 已经杀掉一个进程。系统虽能继续，但容量"
+        "不够——要么是配置里 swap 太小 / 没配，要么是某服务内存泄漏。"
+        "被杀的是谁见 `Killed process <pid> (<cmd>)`。启动阶段就 OOM，"
+        "优先怀疑 rootfs 里塞了过多 / 过重的常驻服务，或 initramfs 把 "
+        "整包系统拉进了 256 MiB 的内存里。核对 meminfo 与 swap 实际大小。",
+    ),
+    FailureRule(
+        "FORK_FAIL",
+        "进程创建失败（fork 资源不足 / ENOMEM）",
+        # fork 失败的明确措辞：
+        #   fork: Can't allocate task
+        #   bash: fork: retry: Resource temporarily unavailable
+        #   <cmd>: Cannot allocate memory   （ENOMEM 触发 fork/clone 失败）
+        r"fork: Can'?t allocate task|fork: retry: Resource temporarily unavailable|"
+        r"task: Out of memory: fork failed|Cannot allocate memory",
+        "soft",
+        "进程创建失败 —— 通常是内存耗尽或 PID/线程数耗尽的下游症状。"
+        "若同时出现 OOM_KILL，根因是内存；若无 OOM，优先查 pid_max 与 "
+        "当前 PID 使用量（zombie 堆积会把 PID 表耗尽，导致健康进程也无法 "
+        "fork）。zombie 在串口日志里通常不直接告警，需 ps 观测 `Z` 状态进程"
+        "数量佐证。",
+    ),
+    # AVC/apparmor 的 DENIED 是运行时拒绝，不是启动缺陷，归 waiting 而非 soft ——
+    # 它表示保护**正常工作**（拦下了一次越权），不该被当成系统故障。
+    # 因此**不**把 apparmor="DENIED" / avc:  denied  加进失败规则。
 )
 
 

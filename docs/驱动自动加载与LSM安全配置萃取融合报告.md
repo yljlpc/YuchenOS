@@ -1,0 +1,122 @@
+# 驱动自动加载与 LSM 安全配置 —— 萃取融合报告
+
+> 来源：`linux_kernel` 微信合集（10 篇驱动/内核机制专题）+ LSM 静态调用重构拆解
+> 本地：`core/modaliascheck.py`、`core/lsmcheck.py`、`core/bootdiag.py`（OOM/fork 软告警）
+> 提交：`feat(diag): 驱动自动加载链路 + LSM 安全配置静态检查`
+
+---
+
+## 一、本轮萃取范围
+
+`linux_kernel` 合集共 10 篇，标题清单（按合集顺序）：
+
+| # | 标题 | 融合判定 |
+|---|---|---|
+| 1 | Linux 内核 MODULE_DEVICE_TABLE 工作原理及其在 modprobe/udev 中的应用 | ✅ **已落地** → `modaliascheck.py` |
+| 2 | Linux completion 机制：原理与工程应用 | 📚 知识储备（内核同步原语，与安装器无直接工程接口） |
+| 3 | Linux kselftest：架构、原理与 amdgpu DRM 实践 | 📚 参考（测试架构，安装器已有 headless 自测体系） |
+| 4 | Kernel Workqueue 设计架构、软件实现及其在 GPU Scheduler 中的应用 | 📚 参考（GPU 调度内部机制） |
+| 5 | 中断架构与 Linux 中断系统概论 | 📚 参考 |
+| 6 | dma_fence 信号临界区的死锁防护机制与原理 | 📚 参考 |
+| 7 | GPU/PCIe RAS 架构及软件实现 | 📚 参考 |
+| 8 | 内核 uevent 机制及其与 Mesa、ROCm 的交互技术研究 | ✅ 已并入 modaliascheck 的 udev 链路段 |
+| 9 | 内核 FPU 工作机制与 GPU 浮点处理架构的对比研究 | 📚 参考 |
+| 10 | 内核 DMA 映射锁（DMA Map Lock）工作原理及软件应用研究 | 📚 参考 |
+
+**抓取现状**：第 1、8 篇拿到全文并落地；第 2 篇（completion）拿到全文作知识储备；
+其余 6 篇长链被微信反爬挡死（18KB 占位页，合集页为 JS 渲染无法静态取正文），
+已如实标注，不硬编内容。
+
+## 二、核心可落地价值：驱动自动加载链路（第 1 + 8 篇）
+
+现有 `core/peripheral.py` 只回答**「协议内核认不认得」**（VID/PID 四级风险分级），
+没回答另一半——**「认得之后，驱动模块到底能不能被 udev 自动加载起来」**。
+
+这正是 MODULE_DEVICE_TABLE + uevent + modprobe 三段链路要补的缺口。
+沿链路逐段验证（文章第 8 节结论原文）：
+
+```
+ID 表 → alias → modules.alias → MODALIAS → udev rule → kmod
+```
+
+`modaliascheck.py` 把这条链做成零依赖检查器，输出结构化判定：
+
+| verdict | 含义 | 处置 |
+|---|---|---|
+| `OK` | alias 命中且 .ko 在、udev 规则在位 | 可自动加载 |
+| `BUILTIN_OK` | 走 modules.builtin.alias（编进内核） | 正常，非缺陷 |
+| `MODULE_MISSING` | alias 命中但 .ko 缺失 | **装完设备起不来** |
+| `BLACKLISTED` | 命中模块被 modprobe.d 拉黑 | 热插拔不自动拉 |
+| `NO_ALIAS_MATCH` | 设备 MODALIAS 无任何通配命中 | 驱动没声明 ID 表 / depmod 未跑 |
+
+**关键工程事实**（全部来自文章，非口号）：
+- 匹配用 `fnmatch` 风格通配；blacklist **只拦 alias 触发的自动加载**，
+  直接 `modprobe <模块名>` 不受影响——所以「被 blacklist」≠「驱动没了」。
+- 驱动 built-in 时 udev 走 `modules.builtin.alias`，不再加载 .ko，属正常。
+- `80-drivers.rules` 的 `RUN+="kmod load $env{MODALIAS}"` 是自动加载触发点，
+  规则缺失 = MODALIAS 生成了但没人消费。
+
+### 融合点
+`installer.py --peripherals --driver-check`：对每个探测到的 USB 设备
+用 `usb_modalias(vid, pid, ic)` 构造 MODALIAS，跑链路判定，
+有 `MODULE_MISSING / NO_ALIAS_MATCH / BLACKLISTED` 时返回非 0，
+CI 可直接发现「装完系统后某 USB 设备驱动拉不起来」。
+
+## 三、LSM 安全配置静态检查（LSM 静态调用重构拆解）
+
+`lsmcheck.py` 把 v6.12 static-calls LSM 重构里的**排障契约**落成零依赖检查器。
+核心语义（全部源码事实）：
+
+1. `lsm=` 是**完整白名单**（非追加）；写进 NON_MUTABLE 模块
+   （capability/ima/evm）是无效 no-op。
+2. EXCLUSIVE 模块（selinux/apparmor/smack）同时启用 → **只有第一个生效，
+   其余静默禁用**（不报错）。
+3. `lsm=` 与 `security=` 同时给定 → `lsm=` 覆盖并清空后者。
+4. 模块 init() 失败只打一条 WARN、内核继续启动 —— dmesg 里
+   `LSM: <name> failed to initialize` 是**安全能力降级**信号，不是噪声。
+5. `permissive=1` 是陷阱：含义是「本应拒绝但被放行」，访问**已经发生**。
+
+### 融合点
+- `install.py` 写盘前预检挂 `lsm_preflight()`：解析 rootfs 的
+  `/etc/default/grub` 启动 cmdline，做 LSM 静态检查。
+  与 ABI/Wayland 同级处置——**不阻断安装**（安全降级不该卡住安装本身），
+  但真写时记入 log 明确告知「装好的系统安全边界比预期窄」。
+- `bootdiag.py` 已有 `LSM_INIT_FAIL` 软告警规则（模块 init 失败），
+  与 lsmcheck 形成「写盘前静态查 + 引导后日志查」的闭环。
+
+## 四、bootdiag 补内存/进程管理软告警
+
+「引导完成 ≠ 系统健康」同一条纪律，向内存管理（OOM）与进程状态（fork 失败）
+补两条软告警规则（soft 级，不中断启动但已降级）：
+
+- `OOM_KILL`：`Out of memory: Killed process` / `oom-kill:constraint=` /
+  `Memory cgroup out of memory` —— 内核 OOM killer 已杀一个进程。
+  启动阶段就 OOM 优先怀疑 rootfs 塞了过多/过重常驻服务，或 swap 太小。
+- `FORK_FAIL`：`fork: Can't allocate task` / `fork: retry: Resource temporarily
+  unavailable` / `Cannot allocate memory` —— 进程创建失败，通常是 OOM 下游
+  或 PID/zombie 堆积。zombie 在串口日志里通常不直接告警，需 `ps` 观测 `Z` 状态。
+
+**反误判**：服务层的「Memory cgroup limit reached」措辞不会触发内核 OOM 规则
+（自测 `test_no_false_positive_on_oom_wording` 锁定）。
+
+## 五、交付清单
+
+```
+✅ core/modaliascheck.py   驱动自动加载链路检查器（7 项自测通过）
+✅ core/lsmcheck.py        LSM 安全配置静态检查器（9 项自测通过）
+✅ core/bootdiag.py        OOM_KILL / FORK_FAIL 软告警规则（合成日志 + 反误判锁定）
+✅ core/install.py         写盘前 LSM 预检（lsm_preflight + 真写告警段）
+✅ installer.py            --peripherals --driver-check 融合入口
+✅ tests/test_modaliascheck.py / test_lsmcheck.py / test_bootdiag.py 全过
+```
+
+## 六、已知限制 / 下一步
+
+- 合集第 3-7、9、10 篇（kselftest / workqueue / 中断 / dma_fence /
+  RAS / FPU / DMA-map-lock）正文被微信反爬挡死，本次只取到标题，
+  未做内容融合——这些主题偏 GPU/内核内部机制，与图形安装器距离较远。
+  若后续某篇有强相关落地点，可单独补抓再融。
+- `modaliascheck` 目前只覆盖 USB MODALIAS 构造；PCI/ACPI/Platform 等
+  其它总线的 alias 匹配已实现通用 fnmatch 段，构造器可按需扩展。
+- 真机集成测试报告见 `docs/reports/`；`--driver-check` 在 live ISO
+  上跑需目标系统有 `/lib/modules/$(uname -r)` 与 udev 规则。

@@ -177,6 +177,42 @@ def _log_warn_before_userspace() -> str:
     ])
 
 
+def _log_oom_soft() -> str:
+    """OOM killer + fork 失败：内存耗尽，系统继续跑但已降级。"""
+    return "\n".join([
+        "SeaBIOS (version 1.17.0)",
+        "[    0.000000] Linux version 7.4.0-rc4-yuchen",
+        "[    2.433233] stage: 00-mount-proc-sys-dev ok",
+        # OOM 行（新旧内核两种措辞）
+        "[    8.000000] Out of memory: Killed process 512 (yuchen-gui) total-vm:2097152kB",
+        "[    8.000100] oom-kill:constraint=CONSTRAINT_NONE,totalpages=131071",
+        # 下游：fork 资源不足
+        "[    8.500000] fork: Can't allocate task",
+        "[    8.500100] bash: fork: retry: Resource temporarily unavailable",
+        # 引导链路照常走完 → 看着绿了其实烂着
+        "[    9.100000] systemd[1]: Reached target multi-user.target - Multi-User System.",
+        "yuchenOS login: ",
+    ])
+
+
+def _log_no_false_oom() -> str:
+    """回归：正常日志里 systemd 的 memory limit 措辞不该误判成 OOM。
+
+    'out of memory' 这个短语在 systemd 的 MemoryLimit 报错里很常见，
+    但内核 OOM killer 的明确措辞是 `Out of memory: Killed process` 或
+    `oom-kill:constraint=` —— 规则必须要求这个特征，避免误判。
+    """
+    return "\n".join([
+        "SeaBIOS (version 1.17.0)",
+        "[    0.000000] Linux version 7.4.0-rc4-yuchen",
+        "[    4.055797] systemd[1]: systemd 257.13 running in system mode",
+        # 用户空间/服务层的内存超限措辞（不是内核 OOM killer）
+        "[    6.000000] yuchen-svc[800]: Memory cgroup limit reached, will retry",
+        "[    9.100000] systemd[1]: Reached target multi-user.target - Multi-User System.",
+        "yuchenOS login: ",
+    ])
+
+
 def _write(text: str, suffix: str = ".log") -> str:
     fd, path = tempfile.mkstemp(suffix=suffix, prefix="bootdiag_")
     with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -460,6 +496,30 @@ def test_cli_shell_soft_contract():
     print("[17] ✓ CLI --shell 暴露 SOFT / WARN_COORD 契约")
 
 
+def test_oom_and_fork_soft_degrades_healthy():
+    """OOM killer + fork 失败：走到了 multi-user.target，但已降级。"""
+    rep = _diag(_log_oom_soft())
+    cats = [d.category for d in rep.diagnoses]
+    assert "OOM_KILL" in cats, f"应识别 OOM_KILL：{cats}"
+    assert "FORK_FAIL" in cats, f"应识别 FORK_FAIL：{cats}"
+    d = next(x for x in rep.diagnoses if x.category == "OOM_KILL")
+    assert d.nature == "soft", f"OOM 性质应为 soft，实际 {d.nature}"
+    # 走到了用户空间但有软失败 → DEGRADED，不是 HEALTHY
+    assert rep.reached_userspace, "应已到达用户空间"
+    assert rep.health == "DEGRADED", f"实际 {rep.health}"
+    print("[19] ✓ OOM_KILL + FORK_FAIL → DEGRADED（看着绿了其实烂着）")
+
+
+def test_no_false_positive_on_oom_wording():
+    """回归：服务层 memory cgroup limit 措辞不该误判成内核 OOM。"""
+    rep = _diag(_log_no_false_oom())
+    cats = [d.category for d in rep.diagnoses]
+    assert "OOM_KILL" not in cats, \
+        f"服务层 memory limit 措辞不应触发内核 OOM 规则：{cats}"
+    assert rep.health == "HEALTHY", f"实际 {rep.health}"
+    print("[20] ✓ 不误判：memory cgroup limit（服务层）不触发内核 OOM 规则")
+
+
 def test_no_false_positive_on_healthy_log():
     """回归：正常日志里 systemd 的措辞不能被误判成 WARN。
 
@@ -500,5 +560,7 @@ if __name__ == "__main__":
     test_panic_still_hard()
     test_warn_before_userspace_unhealthy()
     test_cli_shell_soft_contract()
+    test_oom_and_fork_soft_degrades_healthy()
+    test_no_false_positive_on_oom_wording()
     test_no_false_positive_on_healthy_log()
     print("\n=== 启动阶段诊断器全部自测通过 ✓ ===")

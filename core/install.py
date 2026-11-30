@@ -23,7 +23,7 @@ import subprocess
 from dataclasses import dataclass, field, asdict
 from typing import Optional
 
-from . import libcabi, wayland
+from . import libcabi, wayland, lsmcheck
 
 
 @dataclass
@@ -96,6 +96,81 @@ def abi_preflight(source_rootfs: str, target_root: str = "") -> AbiPreflight:
 
 
 @dataclass
+class LsmPreflight:
+    """LSM 安全配置预检结果。
+
+    **拦的是「装完才降级」的安全边界问题。** 典型表现：grub cmdline 里
+    `lsm=` 白名单同时写了 selinux + apparmor，安装后只有第一个生效、
+    另一个被静默禁用；或 permissive=1 让 MAC 保护名存实亡。
+
+    这类缺陷不会让安装失败，但会让「装好的系统」安全能力比预期窄。
+    所以按 ABI/Wayland 的同一条纪律处置：预览模式只告警，真写模式
+    记入 log 明确告知，但**不阻断**（安全降级不该卡住安装本身）。
+    """
+    ok: bool = True
+    cmdline: str = ""
+    source: str = ""              # 检查的是哪个配置源（/etc/default/grub 或 跳过原因）
+    findings: list = field(default_factory=list)
+    note: str = ""
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+def _grub_cmdline(rootfs: str) -> str:
+    """从 rootfs 的 /etc/default/grub 拼出实际生效的启动 cmdline。
+
+    拼 GRUB_CMDLINE_LINUX 与 GRUB_CMDLINE_LINUX_DEFAULT（后者是前者的追加，
+    与 grub-mkconfig 的实际行为一致：default 里的值会被拼进去）。
+    没配 / 读不到就返回空串（安全降级，不误报）。
+    """
+    grub = os.path.join(rootfs, "etc", "default", "grub")
+    if not os.path.isfile(grub):
+        return ""
+    base = ""
+    default = ""
+    try:
+        with open(grub) as fh:
+            for line in fh:
+                line = line.strip()
+                if line.startswith("GRUB_CMDLINE_LINUX_DEFAULT="):
+                    default = line.split("=", 1)[1].strip().strip('"').strip()
+                elif line.startswith("GRUB_CMDLINE_LINUX="):
+                    base = line.split("=", 1)[1].strip().strip('"').strip()
+    except OSError:
+        return ""
+    return " ".join(x for x in (base, default) if x)
+
+
+def lsm_preflight(source_rootfs: str) -> LsmPreflight:
+    """写盘前对 rootfs 的启动 cmdline 做 LSM 静态检查。
+
+    找不到 /etc/default/grub 或没配 lsm=/security= 时安全降级为 ok，
+    不阻断安装（live 环境常常没有这份配置）。
+    """
+    pf = LsmPreflight()
+    if not source_rootfs or not os.path.isdir(source_rootfs):
+        pf.ok = True
+        pf.note = f"rootfs 路径不可读（{source_rootfs}），跳过 LSM 检查"
+        return pf
+
+    cmdline = _grub_cmdline(source_rootfs)
+    if not cmdline:
+        pf.ok = True
+        pf.note = "未配置启动 cmdline（/etc/default/grub 缺失或无 lsm=/security=），跳过 LSM 检查"
+        return pf
+
+    pf.source = "/etc/default/grub"
+    rep = lsmcheck.check(cmdline)
+    pf.cmdline = cmdline
+    pf.findings = rep.findings
+    pf.ok = rep.ok
+    if not rep.ok:
+        pf.note = " ".join(f["summary"] for f in rep.findings)
+    return pf
+
+
+@dataclass
 class InstallPlan:
     target_root: str          # 目标根分区设备, 如 /dev/sdb2
     target_efi: str = ""      # EFI 分区设备, 如 /dev/sdb1 ; BIOS 留空
@@ -110,6 +185,7 @@ class InstallPlan:
     log: list = field(default_factory=list)
     abi: Optional[AbiPreflight] = None       # 写盘前的 ABI 预检结果
     wayland: Optional[dict] = None           # 写盘前的 Wayland/musl 就绪度
+    lsm: Optional[LsmPreflight] = None       # 写盘前的 LSM 安全配置预检
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -196,6 +272,9 @@ def build_plan(target_root: str, target_efi: str = "",
         wl_root = target_rootfs_dir if target_rootfs_dir and \
             os.path.isdir(target_rootfs_dir) else source_rootfs
         plan.wayland = wayland.probe(wl_root).to_dict()
+        # LSM 安全配置：拦「装完才降级」的安全边界（互斥静默禁用 / permissive 陷阱）。
+        # 与 Wayland 同级——不阻断安装，但真写时记入 log 明确告知。
+        plan.lsm = lsm_preflight(source_rootfs)
     plan.actions = (
         _mkfs_cmds(plan) + _copy_cmds(plan) + _grub_cmds(plan) + _config_cmds(plan)
     )
@@ -225,6 +304,15 @@ def execute(plan: InstallPlan, allow_write: bool = False) -> InstallPlan:
         plan.log.append("== 警告：Wayland 栈被阻塞 ==")
         for r in plan.wayland.get("reasons", []):
             plan.log.append(f"   - {r}")
+    if plan.lsm is not None and not plan.lsm.ok:
+        # LSM 安全配置降级：不阻断安装，但真写时明确告知「装好的系统
+        # 安全边界比预期窄」。这是与 Wayland 同级的处置 —— 告知而非拦截。
+        plan.log.append("== 警告：LSM 安全配置存在降级风险 ==")
+        plan.log.append(f"   检查源：{plan.lsm.source or 'N/A'}")
+        for f in plan.lsm.findings:
+            plan.log.append(f"   [{f['severity']}] {f['summary']}")
+            if f.get("detail"):
+                plan.log.append(f"       {f['detail']}")
     import shlex
     for c in plan.actions:
         r = subprocess.run(c, shell=True, capture_output=True, text=True)
