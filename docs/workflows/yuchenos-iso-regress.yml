@@ -1,10 +1,18 @@
 # GitHub Actions 工作流：YuchenOS ISO 回归测试
-# 复制到 .github/workflows/yuchenos-iso-regress.yml 即可使用
 #
 # 触发方式：
-# 1. 手动：Actions → YuchenOS ISO Regression Test → Run workflow → 填入 ISO 下载链接
-# 2. Release 发布时自动：取消注释 release 触发器
-# 3. 被其他 workflow 调用：uses: ./.github/workflows/yuchenos-iso-regress.yml
+# 1. 自动：push 到 main / ci 分支（scripts/、core/、gui/、tests/ 或本文件变更时）
+#    → 未提供 ISO 链接时现场生成「自检 ISO」，跑静态校验链路（秒级，无需凭据）
+# 2. 手动：Actions → YuchenOS ISO Regression Test → Run workflow
+#    → 填 ISO 下载链接即可跑真实 ISO 的完整回归（含 QEMU 实测）
+# 3. Release 发布时自动：取消注释 release 触发器
+# 4. 被其他 workflow 调用：uses: ./.github/workflows/yuchenos-iso-regress.yml
+#
+# ─────────────────────────────────────────────────────────────────────────
+# 关键设计：ISO 链接留空 → 回落「自检模式」
+#   意义：CI 链路（checkout → 依赖 → 载荷校验 → 引导链 → 汇总）可以在
+#   没有任何真实 ISO 产物、没有任何凭据的情况下被完整验证一次。
+#   自检 ISO 由 scripts/make-selftest-iso.sh 现场生成，不入库二进制。
 
 name: YuchenOS ISO Regression Test
 
@@ -12,12 +20,14 @@ on:
   workflow_dispatch:
     inputs:
       iso_url:
-        description: 'ISO 下载链接（HTTP/HTTPS，或 GitHub Release assets URL）'
-        required: true
+        description: 'ISO 下载链接（HTTP/HTTPS，或 GitHub Release assets URL）；留空则跑自检模式'
+        required: false
+        default: ''
         type: string
       iso_sha256:
         description: 'ISO SHA256 校验值（可选，强烈建议填写）'
         required: false
+        default: ''
         type: string
       timeout_sec:
         description: 'QEMU 最大等待秒数'
@@ -29,6 +39,20 @@ on:
         required: false
         default: '2048'
         type: string
+      static_only:
+        description: '仅静态校验（跳过 QEMU 实测启动）'
+        required: false
+        default: 'false'
+        type: boolean
+
+  push:
+    branches: [main, ci]
+    paths:
+      - 'scripts/**'
+      - 'core/**'
+      - 'gui/**'
+      - 'tests/**'
+      - '.github/workflows/**'
 
   # 取消注释以在 Release 发布时自动跑回归
   # release:
@@ -38,19 +62,25 @@ on:
   # workflow_call:
   #   inputs:
   #     iso_url:
-  #       required: true
+  #       required: false
+  #       default: ''
   #       type: string
   #     iso_sha256:
   #       required: false
+  #       default: ''
   #       type: string
   #     timeout_sec:
   #       required: false
-  #       type: string
   #       default: '120'
+  #       type: string
   #     mem_mb:
   #       required: false
-  #       type: string
   #       default: '2048'
+  #       type: string
+  #     static_only:
+  #       required: false
+  #       default: 'false'
+  #       type: boolean
   #   outputs:
   #     result:
   #       description: 'PASS 或 FAIL'
@@ -71,11 +101,12 @@ jobs:
     timeout-minutes: 30
     outputs:
       result: ${{ steps.regress.outputs.result }}
+      mode: ${{ steps.download.outputs.mode }}
       log_artifact: ${{ steps.upload-logs.outputs.artifact-name }}
 
     steps:
       # -------------------------------------------------------------------
-      # 1. 准备回归脚本（假设脚本已在仓库 scripts/ 目录）
+      # 1. 准备回归脚本（脚本已在仓库 scripts/ 目录）
       #    若脚本在别处，用 actions/checkout@v4 指定 path 或 repository
       # -------------------------------------------------------------------
       - name: Checkout repository (for regress script)
@@ -96,7 +127,10 @@ jobs:
           fi
 
       # -------------------------------------------------------------------
-      # 2. 安装依赖（优先系统包；失败则走用户态安装脚本）
+      # 2. 安装依赖
+      #    ⚠ isoinfo 来自 genisoimage 包（不是 util-linux），缺失会导致
+      #      步骤 2「载荷类型识别」拿不到目录列表 → 误判 FAIL。
+      #    ⚠ cpio / zstd 用于 cpio 型载荷的 initramfs 展开。
       # -------------------------------------------------------------------
       - name: Install dependencies (system packages)
         id: sysdeps
@@ -104,15 +138,21 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq \
-            qemu-system-x86 qemu-system-data seabios ipxe-qemu vgabios \
-            xorriso e2fsprogs util-linux coreutils curl
+            genisoimage xorriso e2fsprogs cpio zstd \
+            util-linux coreutils curl file \
+            qemu-system-x86 qemu-system-data seabios ipxe-qemu vgabios
 
       # -------------------------------------------------------------------
       # 3. KVM 设备节点：探测 /dev/kvm，缺失则尝试修复（GH Actions
       #    ubuntu-latest 默认有 KVM；自建 runner 可能缺失）
+      #    自检模式不需要 QEMU，跳过本步。
       # -------------------------------------------------------------------
       - name: Ensure KVM device node
         id: kvmnode
+        # 仅「手动触发 + 填了真实 ISO 链接 + 未勾 static_only」才需要 QEMU。
+        # ⚠ push 事件下 inputs.* 求值为 null，`null != ''` 在 GH 表达式中为真，
+        #   因此必须叠加 event_name 判断，否则 push 时会误跑 QEMU 链路。
+        if: github.event_name == 'workflow_dispatch' && inputs.iso_url != '' && inputs.static_only != true
         continue-on-error: true
         run: |
           (bash repo/scripts/kvm-node-setup.sh || bash repo/kvm-node-setup.sh || echo "KVM node unavailable, will fall back to TCG")
@@ -129,7 +169,7 @@ jobs:
       # -------------------------------------------------------------------
       - name: Install QEMU userspace (fallback, no root needed)
         id: userqemu
-        if: always()
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.iso_url != '' && inputs.static_only != true
         continue-on-error: true
         run: |
           if command -v qemu-system-x86_64 >/dev/null 2>&1; then
@@ -138,50 +178,73 @@ jobs:
           fi
           echo "⚠️  System QEMU not found, installing userspace version..."
           bash repo/scripts/qemu-userspace-install.sh "$HOME/qemu-user" 2>/dev/null \
-            || bash repo/qemu-userspace-install.sh "$HOME/qemu-user"
+            || bash repo/scripts/qemu-userspace-install.sh "$HOME/qemu-user"
           "$HOME/qemu-user/qemu.sh" --version
           echo "QEMU_BIN=$HOME/qemu-user/qemu.sh" >> $GITHUB_ENV
           echo "✅ Userspace QEMU installed"
 
       # -------------------------------------------------------------------
-      # 3. 下载 ISO
+      # 5. 准备 ISO：给了链接就下载；没给就现场生成自检 ISO
       # -------------------------------------------------------------------
-      - name: Download ISO
+      - name: Prepare ISO (download or selftest build)
         id: download
         env:
-          ISO_URL: ${{ github.event.inputs.iso_url }}
-          ISO_SHA256: ${{ github.event.inputs.iso_sha256 }}
+          ISO_URL: ${{ inputs.iso_url }}
+          ISO_SHA256: ${{ inputs.iso_sha256 }}
         run: |
+          set -euo pipefail
           ISO_PATH="/tmp/yuchenos-test.iso"
-          echo "Downloading ISO from $ISO_URL ..."
-          curl -L -f --retry 3 --retry-delay 5 -o "$ISO_PATH" "$ISO_URL"
-          echo "iso_path=$ISO_PATH" >> $GITHUB_OUTPUT
 
-          if [ -n "$ISO_SHA256" ]; then
-            ACTUAL=$(sha256sum "$ISO_PATH" | awk '{print $1}')
-            if [ "$ACTUAL" != "$ISO_SHA256" ]; then
-              echo "❌ SHA256 mismatch!"
-              echo "  Expected: $ISO_SHA256"
-              echo "  Actual:   $ACTUAL"
-              exit 1
-            fi
-            echo "✅ SHA256 verified: $ACTUAL"
+          if [[ -z "${ISO_URL:-}" ]]; then
+            # ---- 自检模式：现场生成，保证 CI 链路本身可验证 ----
+            MODE="selftest"
+            echo "ℹ️  未提供 ISO 链接 → 进入自检模式（生成自检 ISO，跑静态校验链路）"
+            bash repo/scripts/make-selftest-iso.sh /tmp/yuchenos-selftest
+            ISO_PATH="/tmp/yuchenos-selftest/yuchenos-selftest.iso"
+            echo "自检 ISO: $ISO_PATH ($(stat -c %s "$ISO_PATH") 字节)"
           else
-            echo "⚠️ 未提供 SHA256，跳过校验（建议提供）"
+            # ---- 真实 ISO 模式 ----
+            MODE="remote"
+            echo "Downloading ISO from $ISO_URL ..."
+            curl -L -f --retry 3 --retry-delay 5 -o "$ISO_PATH" "$ISO_URL"
+
+            if [[ -n "${ISO_SHA256:-}" ]]; then
+              ACTUAL=$(sha256sum "$ISO_PATH" | awk '{print $1}')
+              if [[ "$ACTUAL" != "$ISO_SHA256" ]]; then
+                echo "❌ SHA256 mismatch!"
+                echo "  Expected: $ISO_SHA256"
+                echo "  Actual:   $ACTUAL"
+                exit 1
+              fi
+              echo "✅ SHA256 verified: $ACTUAL"
+            else
+              echo "⚠️ 未提供 SHA256，跳过校验（建议提供）"
+            fi
           fi
 
+          echo "iso_path=$ISO_PATH" >> $GITHUB_OUTPUT
+          echo "mode=$MODE" >> $GITHUB_OUTPUT
+
       # -------------------------------------------------------------------
-      # 4. 运行回归测试
+      # 6. 运行回归测试
+      #    自检模式 / 手动勾选 static_only → 追加 --no-qemu 跳过引导实测
       # -------------------------------------------------------------------
       - name: Run regression test
         id: regress
         env:
-          TIMEOUT_SEC: ${{ github.event.inputs.timeout_sec }}
-          MEM_MB: ${{ github.event.inputs.mem_mb }}
+          TIMEOUT_SEC: ${{ inputs.timeout_sec }}
+          MEM_MB: ${{ inputs.mem_mb }}
+          MODE: ${{ steps.download.outputs.mode }}
+          STATIC_ONLY: ${{ inputs.static_only || 'false' }}
         run: |
           chmod +x "$SCRIPT_PATH"
+          EXTRA_ARGS=""
+          if [[ "$MODE" == "selftest" || "$STATIC_ONLY" == "true" ]]; then
+            EXTRA_ARGS="--no-qemu"
+            echo "ℹ️  静态校验模式（--no-qemu），跳过 QEMU 引导实测"
+          fi
           set +e
-          "$SCRIPT_PATH" "${{ steps.download.outputs.iso_path }}"
+          "$SCRIPT_PATH" "${{ steps.download.outputs.iso_path }}" $EXTRA_ARGS
           REGRESS_EXIT=$?
           set -e
           echo "regress_exit=$REGRESS_EXIT" >> $GITHUB_OUTPUT
@@ -194,7 +257,7 @@ jobs:
           fi
 
       # -------------------------------------------------------------------
-      # 5. 上传日志 artifact
+      # 7. 上传日志 artifact
       # -------------------------------------------------------------------
       - name: Upload regression logs
         id: upload-logs
@@ -202,41 +265,53 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: regress-logs-${{ steps.regress.outputs.result }}-${{ github.run_id }}
-          path: /tmp/yuchen_regress_*/
+          path: |
+            /tmp/yuchen_regress_*/
+            /tmp/yuchenos-selftest/
           retention-days: 30
           if-no-files-found: warn
 
       # -------------------------------------------------------------------
-      # 6. 生成 Job Summary（GitHub Actions UI 直接可见）
+      # 8. 生成 Job Summary（GitHub Actions UI 直接可见）
       # -------------------------------------------------------------------
       - name: Generate job summary
         if: always()
+        env:
+          RESULT: ${{ steps.regress.outputs.result }}
+          MODE: ${{ steps.download.outputs.mode }}
+          ISO_URL: ${{ inputs.iso_url }}
+          ISO_SHA256: ${{ inputs.iso_sha256 }}
+          TIMEOUT_SEC: ${{ inputs.timeout_sec }}
+          MEM_MB: ${{ inputs.mem_mb }}
+          KVM_STATE: ${{ steps.kvmnode.outputs.kvm }}
         run: |
-          RESULT="${{ steps.regress.outputs.result }}"
           LOG_DIR=$(ls -dt /tmp/yuchen_regress_* 2>/dev/null | head -1)
+          MODE_TEXT="自检模式（现场生成 ISO · 静态校验）"
+          [[ "$MODE" == "remote" ]] && MODE_TEXT="真实 ISO 模式（含 QEMU 实测）"
 
           {
             echo "## 🧪 YuchenOS ISO Regression Test: **$RESULT**"
             echo ""
             echo "| 项目 | 值 |"
             echo "|------|-----|"
-            echo "| ISO URL | \`${{ github.event.inputs.iso_url }}\` |"
-            echo "| SHA256 | ${{ github.event.inputs.iso_sha256 || '未提供' }} |"
-            echo "| Timeout | ${{ github.event.inputs.timeout_sec }}s |"
-            echo "| Memory | ${{ github.event.inputs.mem_mb }}MB |"
+            echo "| 模式 | $MODE_TEXT |"
+            echo "| ISO URL | \`${ISO_URL:-（未提供）}\` |"
+            echo "| SHA256 | ${ISO_SHA256:-未提供} |"
+            echo "| Timeout | ${TIMEOUT_SEC}s |"
+            echo "| Memory | ${MEM_MB}MB |"
             echo "| Runner | \`${{ runner.os }}\` / \`${{ runner.arch }}\` |"
-            echo "| KVM 节点 | \`${{ steps.kvmnode.outputs.kvm || 'unknown' }}\` |"
+            echo "| KVM 节点 | \`${KVM_STATE:-n/a}\` |"
             if [ -n "${{ env.QEMU_BIN }}" ]; then
               echo "| QEMU | 用户态 \`${{ env.QEMU_BIN }}\` |"
             else
-              echo "| QEMU | 系统包 \$(command -v qemu-system-x86_64) |"
+              echo "| QEMU | 系统包 \$(command -v qemu-system-x86_64 || echo '未安装') |"
             fi
             echo "| Trigger | ${{ github.event_name }} |"
             echo "| Run ID | \`${{ github.run_id }}\` |"
             echo ""
           } >> $GITHUB_STEP_SUMMARY
 
-          if [ -n "$LOG_DIR" ] && [ -f "$LOG_DIR/regress_"*".log" ]; then
+          if [ -n "$LOG_DIR" ] && ls "$LOG_DIR"/regress_*.log >/dev/null 2>&1; then
             LOG_FILE=$(ls "$LOG_DIR"/regress_*.log | head -1)
             echo "### 📋 回归测试日志（最后 60 行）" >> $GITHUB_STEP_SUMMARY
             echo '```text' >> $GITHUB_STEP_SUMMARY
@@ -253,7 +328,7 @@ jobs:
           fi
 
       # -------------------------------------------------------------------
-      # 6. 失败时让 Job 标红
+      # 9. 失败时让 Job 标红
       # -------------------------------------------------------------------
       - name: Fail job on regression failure
         if: steps.regress.outputs.result == 'FAIL'
