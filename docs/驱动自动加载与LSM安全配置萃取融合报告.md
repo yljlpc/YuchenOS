@@ -1,4 +1,4 @@
-# 驱动自动加载与 LSM 安全配置 —— 萃取融合报告
+# 驱动自动加载、LSM 安全配置与冷数据探测 —— 萃取融合报告
 
 > 来源：`linux_kernel` 微信合集（10 篇驱动/内核机制专题）+ LSM 静态调用重构拆解
 > 本地：`core/modaliascheck.py`、`core/lsmcheck.py`、`core/bootdiag.py`（OOM/fork 软告警）
@@ -99,18 +99,58 @@ CI 可直接发现「装完系统后某 USB 设备驱动拉不起来」。
 **反误判**：服务层的「Memory cgroup limit reached」措辞不会触发内核 OOM 规则
 （自测 `test_no_false_positive_on_oom_wording` 锁定）。
 
-## 五、交付清单
+## 五、rootfs 冷数据探测（agedu 风格）
+
+`colddata.py` 把《Linux 运维神器 agedu》的核心纪律落成零依赖检查器：
+**清理逻辑是「又大 + 很久没人碰」，不是「大就删」。**
+
+- 双条件判冷：总大小 ≥ 门槛 **且** 最后活跃 > N 天。最后活跃取
+  `max(atime, mtime)`（较新者），最保守 —— 不漏判仍在被读的文件。
+- atime 可靠性探测：读 `/proc/self/mountinfo` 判挂载 `noatime`，
+  不可靠就退化为 mtime 并在报告里**明确标注**（不假装 atime 可信）。
+- 受保护系统目录（`/boot`、`/etc`、`/lib/modules`、`/lib/firmware`）
+  命中时标红为「禁止清理」，只提示不推荐删，不计入可回收量。
+- 只读不删：全程 `os.stat` 不改任何文件，删不删由用户拍板
+  （先归档观察，再决定）。
+
+**融合入口**：`installer.py --cold-data`（与 `--peripherals` 同级的独立
+体检模式），`--cold-root` 指定要扫的 rootfs。冷数据体检是「只读建议」，
+不因有候选而返回非 0 —— 不阻断安装。
+
+（7 项合成自测：双条件判冷 / 热大文件排除 / 受保护目录标红 /
+atime 较新不漏判 / noatime 退化标注 / 空目录降级 / CLI JSON 契约，全过。）
+
+## 六、Shirudo（Linux 漏洞防护 eBPF 平台）—— 可行性结论
+
+> 完整评估见 `docs/Shirudo可行性评估.md`。此处给结论。
+
+Shirudo 是 Cisco + OpenAI 开源的 **eBPF 运行时安全平台**（pre-release），
+保护能力来自**四条硬依赖齐备**：① shirudo 打补丁的内核（signed-loader ABI，
+非 mainline）② TPM 2.0 硬件 ③ 签名密钥链（operator 签 upatch）④ initrd 挂
+guard。缺一条就降级为不可用。
+
+**结论：通用安装器不应承诺"装完即受 shirudo 保护"。** 对无补丁内核 /
+无 TPM 的目标机，捆进去的 shirudo 工具装了也跑不起来（同 ABI/Wayland
+预检那类"装了没用"陷阱）。能落地的工程动作是**就绪度检查器**
+（形态 A，零依赖探测 TPM/eBPF 能力/工具是否入 rootfs/initrd 是否挂 guard，
+输出五档判定），而非形态 B 的"捆绑进 rootfs"。本轮先落形态 A 的同源能力
+`colddata.py`（用户点名要、零依赖、安装介质上真能用）；shirudo 就绪度检查器
+列为下一步。
+
+## 七、交付清单
 
 ```
 ✅ core/modaliascheck.py   驱动自动加载链路检查器（7 项自测通过）
 ✅ core/lsmcheck.py        LSM 安全配置静态检查器（9 项自测通过）
+✅ core/colddata.py        rootfs 冷数据探测 / agedu 风格（7 项自测通过）
 ✅ core/bootdiag.py        OOM_KILL / FORK_FAIL 软告警规则（合成日志 + 反误判锁定）
 ✅ core/install.py         写盘前 LSM 预检（lsm_preflight + 真写告警段）
-✅ installer.py            --peripherals --driver-check 融合入口
-✅ tests/test_modaliascheck.py / test_lsmcheck.py / test_bootdiag.py 全过
+✅ installer.py            --peripherals --driver-check / --cold-data 融合入口
+✅ docs/Shirudo可行性评估.md  漏洞防护平台的落地结论
+✅ tests/ 三个新自测 + 既有 12 套全过
 ```
 
-## 六、已知限制 / 下一步
+## 八、已知限制 / 下一步
 
 - 合集第 3-7、9、10 篇（kselftest / workqueue / 中断 / dma_fence /
   RAS / FPU / DMA-map-lock）正文被微信反爬挡死，本次只取到标题，

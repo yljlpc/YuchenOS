@@ -18,9 +18,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 
-from core import hardware, wizard, peripheral, modaliascheck
+from core import hardware, wizard, peripheral, modaliascheck, colddata
 
 
 def main() -> int:
@@ -40,6 +41,14 @@ def main() -> int:
                          "（MODALIAS→alias→.ko→blacklist→udev 链路）")
     ap.add_argument("--moddir", default="/lib/modules",
                     help="驱动自动加载检查用的 /lib/modules 根目录（合成测试可指向别处）")
+    ap.add_argument("--cold-data", action="store_true",
+                    help="只做 rootfs 冷数据体检（又大 + 很久没碰，agedu 风格，只读不删）并输出后退出")
+    ap.add_argument("--cold-root", default="",
+                    help="配合 --cold-data：要扫的 rootfs / 目录")
+    ap.add_argument("--cold-days", type=int, default=90,
+                    help="冷数据：最后活跃超过 N 天（配合 --cold-data，默认 90）")
+    ap.add_argument("--cold-size-mb", type=float, default=1.0,
+                    help="冷数据：最小尺寸门槛 MB（配合 --cold-data，默认 1）")
     args = ap.parse_args()
 
     # 外设兼容性体检（独立模式：只体检，不走安装流程）
@@ -87,6 +96,26 @@ def main() -> int:
             return 1 if (any(a.risk == "high" for a in advices) or blocking) else 0
         # 有 high 风险设备时返回非 0，便于 CI 发现问题
         return 1 if any(a.risk == "high" for a in advices) else 0
+
+    # rootfs 冷数据体检（独立模式：只读不删，输出候选清单后退出）
+    # 纪律：清理逻辑是「又大 + 很久没人碰」，不是「大就删」。
+    # 受保护系统目录（boot/etc/modules/firmware）命中时只提示、不推荐删。
+    if args.cold_data:
+        target = args.cold_root or args.rootfs or "/"
+        if not os.path.isdir(target):
+            print(f"冷数据体检目标目录不存在：{target}", file=sys.stderr)
+            return 2
+        rep = colddata.scan(target, threshold_days=args.cold_days,
+                            min_size_bytes=int(args.cold_size_mb * 1024 * 1024))
+        if args.json:
+            out = rep.to_dict()
+            out["candidates"] = [c.to_dict()
+                                 for c in colddata.top_candidates(rep)]
+            print(json.dumps(out, ensure_ascii=False, indent=2))
+        else:
+            print(colddata.format_report(rep))
+        # 冷数据体检是"只读建议"，不因有候选而返回非 0 —— 它不阻断安装
+        return 0
 
     w = wizard.Wizard(
         target_disk=args.disk, disk_layout=args.layout,
