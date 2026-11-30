@@ -28,43 +28,110 @@ x-oauth-scopes: repo
 
 ## 启用方式 A：GitHub 网页新建（无需新令牌，立即可用）
 
-1. 打开仓库：<https://github.com/yljlpc/YuchenOS>
-2. 顶部导航点 **Actions** → 左侧 **New workflow**（或 "New workflow" 按钮）
-3. 选 **New workflow**（自建）
-4. 编辑页右上角 **"…"** 菜单里删掉模板内容，只留这一行标题：
-   `YuchenOS ISO Regression Test`
-5. 在下方大编辑器里，**粘贴完整内容**（文件在本地 `docs/workflows/yuchenos-iso-regress.yml`，
-   也可用下面的命令直接复制到剪贴板）
-6. 右下角点 **Commit changes** → 直接提交到 **main** 分支
-7. 完成后仓库 **Actions** 页签会出现 `YuchenOS ISO Regression Test`，
-   左侧可点 **Run workflow** 手动触发
+### ⚠️ 入口在截图里已经现成，别找 "New workflow" 按钮
 
-复制命令（本地执行）：
+很多人在 `https://github.com/yljlpc/YuchenOS/actions/new` 页面**找不到左侧 "New workflow" 按钮**——
+因为仓库还没有任何 workflow，GitHub 走的是**首次配置引导页**（"Get started with GitHub Actions"），
+左侧栏不显示该按钮。**真正的入口是页面正文里那行蓝色小字**：
 
-```bash
-cat /home/YCSM/WorkBuddy/2026-11-28-21-57-53/yuchenos-installer/docs/workflows/yuchenos-iso-regress.yml
-# 或从 CI 仓取
-cat /home/YCSM/WorkBuddy/2026-11-28-21-57-53/yuchenos-installer/docs/workflows/yuchenos-iso-regress.yml
+> **Skip this and set up a workflow yourself →**
+
+它在标题下方的说明文字末尾（"…Select a workflow to get started." 后面），
+点它就等于选了「New workflow（自建）」。截图里已经有它了，只是容易忽略。
+
+**直达链接**（等效于点那行蓝字）：
+
+```
+https://github.com/yljlpc/YuchenOS/actions/new?workflow_name=yuchenos-iso-regress
 ```
 
-## 启用方式 B：生成带 workflow scope 的令牌（可自动化）
+### 完整步骤
 
-1. 令牌权限（任选其一）：
-   - classic PAT：`Settings → Developer settings → Tokens (classic) → Generate` → 勾 **`repo`** + **`workflow`**
-   - fine-grained：`Contents: Read and write` + **`Workflows: Read and write`**
-2. 归位并推送：
+1. 打开 <https://github.com/yljlpc/YuchenOS/actions/new>
+   （或先点顶部 **Actions** 页签，若左侧无 "New workflow" 按钮，直接访问上面的 URL）
+2. 点正文里的 **"Skip this and set up a workflow yourself →"**（蓝色小字）
+3. 文件名填 `yuchenos-iso-regress`，路径应为 `.github/workflows/yuchenos-iso-regress.yml`
+4. 编辑器里**全选删除模板内容**（网页编辑器按 `Ctrl+A` → `Delete`），
+   然后粘贴完整内容 —— 模板只需保留 `name: YuchenOS ISO Regression Test` 这一行，
+   其余 260 行用下面的文件内容覆盖
+5. 右下角 **Commit changes** → 提交到 **main** 分支
+6. 完成后仓库 **Actions** 页签会出现 `YuchenOS ISO Regression Test`，
+   左侧可点 **Run workflow** 手动触发
+
+### 内容从哪复制（不用手敲，也不用下载）
+
+任选一种，都保证是**完整未删改**的 261 行：
+
+```bash
+# 方式 1：本地文件（本机执行）
+cat /home/YCSM/WorkBuddy/2026-11-28-21-57-53/yuchenos-installer/docs/workflows/yuchenos-iso-regress.yml
+
+# 方式 2：远端 raw（浏览器直接打开 → Ctrl+A / Ctrl+C）
+#   https://raw.githubusercontent.com/yljlpc/YuchenOS/main/docs/workflows/yuchenos-iso-regress.yml
+```
+
+> 校验值：`sha256 = 8e2206d71a85898ab1e80b4c64c6fc3c5e42b7a8b244bc9e9c5d5ff4ebe6a11b`
+> （本地副本与远端 raw 副本已核对一致）
+
+## 启用方式 B：给已有令牌补勾 workflow scope（**不用换令牌，不用粘贴**）
+
+> **关键**：classic PAT 可以**直接编辑已有令牌补 scope**，令牌字符串（`ghp_...`）**值不变**、
+> 立即生效。所以你现在手上这个令牌只要加一个勾选就能用，**不需要重新生成、不需要再发我一次**。
+
+### 网页操作（约 1 分钟）
+
+1. <https://github.com/settings/tokens> → **Tokens (classic)** 标签
+2. 点进你当前那个令牌（Note 名与你的用途对应）
+3. 勾选 **`workflow`** 复选框（当前只有 `repo`）
+4. 页面底部点 **Update token** → 令牌值不变，立即生效
+
+### 然后一条命令推上去（本地已备好分支）
 
 ```bash
 cd /home/YCSM/WorkBuddy/2026-11-28-21-57-53/yuchenos-installer
-mkdir -p .github/workflows
-cp docs/workflows/yuchenos-iso-regress.yml .github/workflows/yuchenos-iso-regress.yml
-git add .github/ && git commit -m "ci: 启用 GitHub Actions workflow"
-GH_TOKEN="<带 workflow scope 的 token>" git push origin HEAD:main
+git checkout enable-actions          # 该分支已含 .github/workflows/yuchenos-iso-regress.yml
+GH_TOKEN="<同一个令牌，无需更换>" git push origin HEAD:main
+git checkout main
 ```
 
-> 因当前令牌缺 `workflow` scope，workflow **不在本地 `.github/workflows/` 下**（放在
-> `docs/workflows/` 随仓库分发，内容一致）。走方式 B 时先复制到 `.github/workflows/`
-> 再提交推送即可。
+推送成功后 `docs/Actions启用指南.md` 里的方式 A 就不需要做了。
+`enable-actions` 分支上的 workflow 文件与 `docs/workflows/` 副本 sha256 一致，未删改。
+
+## 启用方式 C：新令牌（备用）
+
+若上一步的令牌已被你删除或不方便编辑，则新建一个：
+
+- classic PAT：`Settings → Developer settings → Tokens (classic) → Generate` → 勾 **`repo`** + **`workflow`**
+- fine-grained：`Contents: Read and write` + **`Workflows: Read and write`**
+
+推送方式同方式 B。
+
+---
+
+## 方式 D：SSH 推送（完全绕开 scope 限制）
+
+GitHub 的 workflow scope 限制**只作用于 OAuth / PAT 认证通道**。走 SSH 认证不经过 scope 检查，
+所以**即使令牌没勾 workflow，用 SSH key 也能推 workflow 文件**。
+
+本机已有一把 ed25519 密钥（公钥）：
+
+```
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICqCKnRfJVFjj+c/sDnhlInD6vl+LusfAYLQB8zGbqqk yuchen-bot@local
+```
+
+把它加到 <https://github.com/settings/keys>（Authentication keys，**不是** Deploy keys），
+然后：
+
+```bash
+cd /home/YCSM/WorkBuddy/2026-11-28-21-57-53/yuchenos-installer
+git checkout enable-actions
+git push git@github.com:yljlpc/YuchenOS.git HEAD:main
+git checkout main
+```
+
+> 当前状态：本机 SSH 到 `github.com:22` **端口可达**，但该公钥**尚未添加到 GitHub 账号**
+> （`ssh -T git@github.com` 返回 `Permission denied (publickey)`）。
+> 加上公钥后即可用此路径推送，一次配置长期受益。
 
 ---
 
