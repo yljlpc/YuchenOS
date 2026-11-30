@@ -185,14 +185,26 @@ jobs:
 
       # -------------------------------------------------------------------
       # 4.5 安装器自测（纯 Python，无外部依赖，秒级）
-      #     覆盖：磁盘护栏、分区规划、向导状态机、外设体检判定
+      #     拆成独立 step：失败时可直接定位到具体测试文件
       # -------------------------------------------------------------------
-      - name: Run installer self-tests
+      - name: Diagnose runner environment
+        if: always()
         run: |
-          echo "--- tests/test_headless.py ---"
-          python3 tests/test_headless.py
-          echo "--- tests/test_peripheral.py ---"
-          python3 tests/test_peripheral.py
+          echo "### runner 环境诊断 ###"
+          echo "kernel : $(uname -r)"
+          echo "lsblk  : $(command -v lsblk || echo MISSING)"
+          echo "--- lsblk -J 摘要 ---"
+          lsblk -J -b -n -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINT,MODEL 2>&1 | head -40 || true
+          echo "--- 关键挂载点 ---"
+          grep -E ' /( |boot|boot/efi|sysroot) ' /proc/mounts 2>/dev/null || echo "(无)"
+          echo "--- USB 设备数 ---"
+          ls -d /sys/bus/usb/devices/*/ 2>/dev/null | wc -l
+
+      - name: "Self-test: installer headless"
+        run: python3 tests/test_headless.py
+
+      - name: "Self-test: peripheral compatibility"
+        run: python3 tests/test_peripheral.py
 
       # -------------------------------------------------------------------
       # 5. 准备 ISO：给了链接就下载；没给就现场生成自检 ISO

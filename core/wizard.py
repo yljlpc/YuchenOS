@@ -51,6 +51,7 @@ class Wizard:
     errors: list = field(default_factory=list)
     peripherals: list = field(default_factory=list)   # 外设体检结论
     _disks_loaded: bool = False
+    _peripherals_scanned: bool = False   # 外设是否已扫过（不能靠列表是否为空判断）
 
     # ---- 导航 ----
     def next(self) -> str:
@@ -88,9 +89,15 @@ class Wizard:
 
         结果缓存在 self.peripherals：进入 PERIPHERAL 阶段扫一次，
         安装前再扫一次（force=True）以覆盖安装期间接入的设备。
+
+        ⚠ 缓存判定必须用独立的 _peripherals_scanned 标志，**不能**用
+        「列表是否为空」。空列表是合法结果（无 USB 设备的环境，比如
+        虚拟机 runner），拿它当「未扫描」会导致每次调用都重扫，
+        返回的还是新对象 —— 既浪费又不一致。
         """
-        if force or not self.peripherals:
+        if force or not self._peripherals_scanned:
             self.peripherals = peripheral.scan()
+            self._peripherals_scanned = True
         return self.peripherals
 
     def peripheral_summary(self) -> dict:

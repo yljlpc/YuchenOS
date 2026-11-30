@@ -197,6 +197,22 @@ def wizard_integration() -> None:
     print(f"[5] ✓ 向导集成正确：PERIPHERAL 位于阶段 {idx_p}，"
           f"体检到 {s['total']} 个设备")
 
+    # 回归：空结果（无 USB 设备的环境，如虚拟机 CI runner）也必须被缓存
+    #   历史缺陷：用「列表是否为空」判断是否已扫描 → 空列表是 falsy →
+    #   每次调用都重扫并返回新对象 → 缓存断言必然失败。
+    #   该缺陷只在「没有 USB 设备」的机器上出现，本机有设备所以测不出来。
+    orig_scan = peripheral.scan
+    try:
+        peripheral.scan = lambda *a, **k: []
+        w2 = wizard.Wizard()
+        e1 = w2.scan_peripherals()
+        e2 = w2.scan_peripherals()
+        assert e1 == [], f"无设备时应返回空列表，实际 {e1}"
+        assert e1 is e2, "空结果也必须被缓存（不能每次重扫返回新对象）"
+    finally:
+        peripheral.scan = orig_scan
+    print("[5a] ✓ 空结果同样被缓存（无 USB 设备环境不回归）")
+
 
 if __name__ == "__main__":
     db_lookup()
