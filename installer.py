@@ -21,7 +21,7 @@ import json
 import os
 import sys
 
-from core import hardware, wizard, peripheral, modaliascheck, colddata
+from core import hardware, wizard, peripheral, modaliascheck, colddata, irqdiag
 
 
 def main() -> int:
@@ -49,6 +49,10 @@ def main() -> int:
                     help="冷数据：最后活跃超过 N 天（配合 --cold-data，默认 90）")
     ap.add_argument("--cold-size-mb", type=float, default=1.0,
                     help="冷数据：最小尺寸门槛 MB（配合 --cold-data，默认 1）")
+    ap.add_argument("--irq-diag", action="store_true",
+                    help="只做中断系统体检（/proc/interrupts 解析 + 健康度判定，零依赖）后退出")
+    ap.add_argument("--irq-path", default="/proc/interrupts",
+                    help="配合 --irq-diag：/proc/interrupts 路径（合成测试可指向别处）")
     args = ap.parse_args()
 
     # 外设兼容性体检（独立模式：只体检，不走安装流程）
@@ -115,6 +119,16 @@ def main() -> int:
         else:
             print(colddata.format_report(rep))
         # 冷数据体检是"只读建议"，不因有候选而返回非 0 —— 它不阻断安装
+        return 0
+
+    # 中断系统体检（独立模式：零依赖，只读 /proc/interrupts，输出健康度后退出）
+    if args.irq_diag:
+        rep = irqdiag.diagnose(path=args.irq_path)
+        if args.json:
+            print(json.dumps(rep.to_dict(), ensure_ascii=False, indent=2))
+        else:
+            print(irqdiag.format_report(rep))
+        # 中断体检是"诊断建议"，不因 DEGRADED 而返回非 0 —— 它不阻断安装
         return 0
 
     w = wizard.Wizard(

@@ -16,16 +16,17 @@
 | 2 | Linux completion 机制：原理与工程应用 | 📚 知识储备（内核同步原语，与安装器无直接工程接口） |
 | 3 | Linux kselftest：架构、原理与 amdgpu DRM 实践 | 📚 参考（测试架构，安装器已有 headless 自测体系） |
 | 4 | Kernel Workqueue 设计架构、软件实现及其在 GPU Scheduler 中的应用 | 📚 参考（GPU 调度内部机制） |
-| 5 | 中断架构与 Linux 中断系统概论 | 📚 参考 |
+| 5 | 中断架构与 Linux 中断系统概论 | ✅ **已落地** → `irqdiag.py`（不依赖该文正文，基于公开 /proc/interrupts 契约） |
 | 6 | dma_fence 信号临界区的死锁防护机制与原理 | 📚 参考 |
 | 7 | GPU/PCIe RAS 架构及软件实现 | 📚 参考 |
 | 8 | 内核 uevent 机制及其与 Mesa、ROCm 的交互技术研究 | ✅ 已并入 modaliascheck 的 udev 链路段 |
 | 9 | 内核 FPU 工作机制与 GPU 浮点处理架构的对比研究 | 📚 参考 |
 | 10 | 内核 DMA 映射锁（DMA Map Lock）工作原理及软件应用研究 | 📚 参考 |
 
-**抓取现状**：第 1、8 篇拿到全文并落地；第 2 篇（completion）拿到全文作知识储备；
-其余 6 篇长链被微信反爬挡死（18KB 占位页，合集页为 JS 渲染无法静态取正文），
-已如实标注，不硬编内容。
+**抓取现状**：第 1、2、8 篇拿到全文；第 5 篇（中断）正文被微信反爬挡死
+（18KB 占位页），但落地方案**不依赖该文内容**，仅基于 Linux 跨版本稳定的
+`/proc/interrupts` + `/proc/irq/*/affinity` 公开契约，可自测可复现；
+其余 5 篇（第 3、4、6、7、9、10 篇）长链被反爬挡死，只取到标题，已如实标注。
 
 ## 二、核心可落地价值：驱动自动加载链路（第 1 + 8 篇）
 
@@ -120,7 +121,43 @@ CI 可直接发现「装完系统后某 USB 设备驱动拉不起来」。
 （7 项合成自测：双条件判冷 / 热大文件排除 / 受保护目录标红 /
 atime 较新不漏判 / noatime 退化标注 / 空目录降级 / CLI JSON 契约，全过。）
 
-## 六、Shirudo（Linux 漏洞防护 eBPF 平台）—— 可行性结论
+## 六、中断系统诊断器（合集第 5 篇主题，零依赖落地）
+
+`irqdiag.py` 把「这台机器的中断分布健不健康」做成零依赖诊断器。
+合集第 5 篇《中断架构与 Linux 中断系统概论》正文被微信反爬挡死，
+**本模块不依赖该文任何正文**，只依赖 Linux 跨版本稳定的公开契约：
+`/proc/interrupts`（每中断源每 CPU 的单调计数 + 类型 + 设备）与
+`/proc/irq/*/affinity`（亲和性）。因此可自测、可复现、可在安装介质上直接跑。
+
+核心语义（全部来自公开契约，非文章口号）：
+- `/proc/interrupts` 第一行是表头（CPU0 CPU1 ...），后续每行：
+  `<name>:  <count0> <count1> ...  [pin-sense] <type> <device>`。
+- 非设备中断行（NMI / LOC=local timer / RES / CAL 等 SMP 内部中断）
+  **没有** device 字段，行尾只有计数 —— 解析必须按「数字列数 + 是否
+  有 device 尾列」区分，不能假设每行都是设备中断。
+- IO-APIC 设备中断行在 type 与 device 之间还有一列 **pin-sense**
+  （形如 `2-edge` / `0-fasteoi`），解析时必须跳过它，否则会被误并进 device。
+- 中断计数是**单调递增**的绝对值；「饱和」判定需要**两次采样做差**
+  （单次快照无法判增速）—— 所以提供 `sample()` + `delta()` 两阶段。
+
+健康度五档（与 bootdiag 同纪律 —— 每条结论指回可观测证据）：
+
+| verdict | 含义 |
+|---|---|
+| `HEALTHY` | 有正常中断计数，无饱和 / 无异常 |
+| `DEGRADED` | 两次采样内某中断源 delta ≥ 阈值（饱和 / 风暴） |
+| `BROKEN` | /proc/interrupts 缺失或无法解析（无中断子系统可见性） |
+| `UNKNOWN` | 信息不足（空系统 / 容器里没有 /proc 可读性） |
+
+**融合入口**：`installer.py --irq-diag`（与 `--peripherals` / `--cold-data`
+同级的独立体检模式），`--irq-path` 指定要读的中断文件（合成测试可指向
+别处）。中断体检是「诊断建议」，不因 DEGRADED 而返回非 0 —— 不阻断安装。
+
+（9 项合成自测：设备中断解析 / SMP 内部中断解析 / HEALTHY / BROKEN /
+delta 饱和判定 / DEGRADED / CLI --shell 契约 / 空快照不崩溃 / 路径缺失判 BROKEN，
+全过。）
+
+## 七、Shirudo（Linux 漏洞防护 eBPF 平台）—— 可行性结论
 
 > 完整评估见 `docs/Shirudo可行性评估.md`。此处给结论。
 
@@ -137,25 +174,28 @@ guard。缺一条就降级为不可用。
 `colddata.py`（用户点名要、零依赖、安装介质上真能用）；shirudo 就绪度检查器
 列为下一步。
 
-## 七、交付清单
+## 八、交付清单
 
 ```
 ✅ core/modaliascheck.py   驱动自动加载链路检查器（7 项自测通过）
 ✅ core/lsmcheck.py        LSM 安全配置静态检查器（9 项自测通过）
 ✅ core/colddata.py        rootfs 冷数据探测 / agedu 风格（7 项自测通过）
+✅ core/irqdiag.py         中断系统诊断器 / 饱和判定（9 项自测通过）
 ✅ core/bootdiag.py        OOM_KILL / FORK_FAIL 软告警规则（合成日志 + 反误判锁定）
 ✅ core/install.py         写盘前 LSM 预检（lsm_preflight + 真写告警段）
-✅ installer.py            --peripherals --driver-check / --cold-data 融合入口
+✅ installer.py            --peripherals --driver-check / --cold-data / --irq-diag 融合入口
 ✅ docs/Shirudo可行性评估.md  漏洞防护平台的落地结论
-✅ tests/ 三个新自测 + 既有 12 套全过
+✅ tests/ 四个新自测 + 既有 12 套全过
 ```
 
-## 八、已知限制 / 下一步
+## 九、已知限制 / 下一步
 
-- 合集第 3-7、9、10 篇（kselftest / workqueue / 中断 / dma_fence /
+- 合集第 3、4、6、7、9、10 篇（kselftest / workqueue / dma_fence /
   RAS / FPU / DMA-map-lock）正文被微信反爬挡死，本次只取到标题，
   未做内容融合——这些主题偏 GPU/内核内部机制，与图形安装器距离较远。
   若后续某篇有强相关落地点，可单独补抓再融。
+  第 5 篇（中断）正文同样被挡死，但已用 `irqdiag.py` 基于公开
+  `/proc/interrupts` 契约做了零依赖落地，不依赖该文内容。
 - `modaliascheck` 目前只覆盖 USB MODALIAS 构造；PCI/ACPI/Platform 等
   其它总线的 alias 匹配已实现通用 fnmatch 段，构造器可按需扩展。
 - 真机集成测试报告见 `docs/reports/`；`--driver-check` 在 live ISO
