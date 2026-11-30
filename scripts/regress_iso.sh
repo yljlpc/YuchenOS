@@ -54,6 +54,10 @@ WORKDIR="$(mktemp -d -t yuchen_regress_XXXXXX)"
 LOG_FILE="$WORKDIR/regress_$(date +%Y%m%d_%H%M%S).log"
 SERIAL_LOG="$WORKDIR/serial.log"
 
+# 仓库根目录（诊断器 core/bootdiag.py 需要 import core 包）
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(dirname "$SCRIPT_DIR")"
+
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; BLUE='\033[0;34m'; NC='\033[0m'
 log()  { echo -e "${GREEN}[INFO]${NC} $*" | tee -a "$LOG_FILE"; }
 warn() { echo -e "${YELLOW}[WARN]${NC} $*" | tee -a "$LOG_FILE"; }
@@ -346,6 +350,72 @@ if [[ "$QEMU_RESULT" == "PENDING" ]]; then
   [[ "$QEMU_RESULT" == "PENDING" ]] && QEMU_RESULT="FAIL(timeout ${TIMEOUT_SEC}s)"
   kill "$QEMU_PID" 2>/dev/null || true
   wait "$QEMU_PID" 2>/dev/null || true
+
+  # ------------------------------------------------------------------
+  # 阶段诊断器复核（关键）
+  # ------------------------------------------------------------------
+  # 裸 grep 判定有两条硬伤：
+  #   ① systemd 的彩色输出用 ANSI 转义序列插断了字符串 ——
+  #      "Reached target \e[0;1;39mmulti-user.target\e[0m"，
+  #      裸 grep 的 "Reached target multi-user.target" 永远匹配不到；
+  #   ② 更严重：只看「到达 multi-user.target」会把**坏 ISO 判成 PASS**。
+  #      实测 YuchenOS-7.4.0-rc4 就是这样：引导链路走完了，但 rootfs
+  #      所在介质差 88.3 MiB，EXT4 I/O error 刷屏、十几个 unit 启动失败。
+  # 所以必须用诊断器做健康度复核：到达用户空间 **且** 无硬失败 才算 PASS。
+  if [[ -f "$SERIAL_LOG" && -s "$SERIAL_LOG" ]]; then
+    echo "" | tee -a "$LOG_FILE"
+    log "=== 启动阶段诊断 ==="
+    DIAG_REPORT="$WORKDIR/bootdiag.txt"
+    DIAG_SHELL="$WORKDIR/bootdiag.env"
+
+    if PYTHONPATH="$REPO_ROOT" python3 -m core.bootdiag "$SERIAL_LOG" \
+        > "$DIAG_REPORT" 2>&1; then
+      DIAG_RC=0
+    else
+      DIAG_RC=$?
+    fi
+    # shell 形态：HEALTH / HARD / LAST_STAGE / MISSING ...
+    PYTHONPATH="$REPO_ROOT" python3 -m core.bootdiag "$SERIAL_LOG" --shell \
+        > "$DIAG_SHELL" 2>/dev/null || true
+
+    # shell 报告直接打到回归日志里（人可读）
+    sed -n '1,220p' "$DIAG_REPORT" | while IFS= read -r l; do log "  $l"; done
+
+    # 安全 eval：值来自 shlex.quote 转义过的键值对
+    DIAG_HEALTH="UNKNOWN"; DIAG_HARD="-"; DIAG_LAST="-"; DIAG_MISSING="-"
+    if [[ -f "$DIAG_SHELL" ]]; then
+      # shellcheck disable=SC1090
+      eval "$(grep -E '^(HEALTH|HEALTH_CN|HARD|CATEGORIES|REACHED_USERSPACE|LAST_STAGE|MISSING)=' "$DIAG_SHELL" || true)"
+      DIAG_HEALTH="${HEALTH:-UNKNOWN}"
+      DIAG_HARD="${HARD:--}"
+      DIAG_LAST="${LAST_STAGE:--}"
+      DIAG_MISSING="${MISSING:--}"
+    fi
+
+    case "$DIAG_HEALTH" in
+      HEALTHY)
+        log "  ✓ 健康度 HEALTHY —— 引导完成且无硬失败"
+        ;;
+      DEGRADED)
+        err "  ✗ 健康度 DEGRADED —— 引导完成但系统持续报错（硬失败: $DIAG_HARD）"
+        err "    注意：仅凭「到达 multi-user.target」会误判为 PASS，此处判 FAIL"
+        [[ "$QEMU_RESULT" == PASS* ]] && QEMU_RESULT="FAIL(degraded: $DIAG_HARD)"
+        ;;
+      BROKEN)
+        err "  ✗ 健康度 BROKEN —— 引导中断（硬失败: $DIAG_HARD）"
+        [[ "$QEMU_RESULT" == PASS* ]] && QEMU_RESULT="FAIL(broken: $DIAG_HARD)"
+        ;;
+      UNHEALTHY)
+        err "  ✗ 健康度 UNHEALTHY —— 未到达用户空间，且有失败特征"
+        [[ "$QEMU_RESULT" == PASS* ]] && QEMU_RESULT="FAIL(unhealthy)"
+        ;;
+      *)
+        warn "  ⚠ 健康度 $DIAG_HEALTH —— 无法确认系统健康（最后阶段: $DIAG_LAST）"
+        ;;
+    esac
+    log "  诊断报告: $DIAG_REPORT"
+  fi
+
   [[ "$QEMU_RESULT" == FAIL* ]] && fail "QEMU 实测未通过"
 fi
 

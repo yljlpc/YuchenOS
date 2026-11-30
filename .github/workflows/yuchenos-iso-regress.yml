@@ -220,13 +220,23 @@ jobs:
           set -o pipefail
           python3 tests/test_peripheral.py 2>&1 | tee /tmp/st_peripheral.log
 
+      - name: "Self-test: boot stage diagnoser"
+        id: st_bootdiag
+        continue-on-error: true
+        working-directory: repo
+        run: |
+          set -o pipefail
+          python3 tests/test_bootdiag.py 2>&1 | tee /tmp/st_bootdiag.log
+
       - name: "Self-test: verdict"
         if: always()
         run: |
           echo "installer headless : ${{ steps.st_headless.outcome }}"
           echo "peripheral compat  : ${{ steps.st_peripheral.outcome }}"
+          echo "boot stage diag    : ${{ steps.st_bootdiag.outcome }}"
           if [ "${{ steps.st_headless.outcome }}" != "success" ] || \
-             [ "${{ steps.st_peripheral.outcome }}" != "success" ]; then
+             [ "${{ steps.st_peripheral.outcome }}" != "success" ] || \
+             [ "${{ steps.st_bootdiag.outcome }}" != "success" ]; then
             echo "::error::安装器自测未通过 —— 见上方 step 输出"
             exit 1
           fi
@@ -306,7 +316,37 @@ jobs:
           fi
 
       # -------------------------------------------------------------------
-      # 7. 上传日志 artifact
+      # 7. 启动阶段诊断
+      #    把「回归红了」升级成「红在第 N 阶段、属于哪类失败、该查什么」。
+      #    诊断器还会做健康度复核：仅凭「到达 multi-user.target」判 PASS
+      #    会漏掉「引导走完但系统持续报错」的坏 ISO。
+      # -------------------------------------------------------------------
+      - name: Diagnose boot stages
+        id: bootdiag
+        if: always()
+        working-directory: repo
+        run: |
+          set +e
+          SERIAL=$(ls /tmp/yuchen_regress_*/serial.log 2>/dev/null | head -1)
+          if [ -z "$SERIAL" ] || [ ! -s "$SERIAL" ]; then
+            echo "ℹ️  无串口日志（静态校验模式），跳过启动阶段诊断"
+            echo "health=N/A" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+          echo "串口日志: $SERIAL ($(wc -l < "$SERIAL") 行)"
+          python3 -m core.bootdiag "$SERIAL" 2>&1 | tee /tmp/bootdiag.txt | head -100
+          # shell 形态：健康度 + 硬失败类别，供 Job Summary 消费
+          python3 -m core.bootdiag "$SERIAL" --shell > /tmp/bootdiag.env 2>/dev/null
+          cat /tmp/bootdiag.env 2>/dev/null
+          {
+            echo "health=$(grep '^HEALTH=' /tmp/bootdiag.env 2>/dev/null | cut -d= -f2)"
+            echo "health_cn=$(grep '^HEALTH_CN=' /tmp/bootdiag.env 2>/dev/null | cut -d= -f2 | tr -d "'")"
+            echo "hard=$(grep '^HARD=' /tmp/bootdiag.env 2>/dev/null | cut -d= -f2)"
+            echo "last_stage=$(grep '^LAST_STAGE=' /tmp/bootdiag.env 2>/dev/null | cut -d= -f2 | tr -d "'")"
+          } >> $GITHUB_OUTPUT
+
+      # -------------------------------------------------------------------
+      # 8. 上传日志 artifact
       # -------------------------------------------------------------------
       - name: Upload regression logs
         id: upload-logs
@@ -317,11 +357,12 @@ jobs:
           path: |
             /tmp/yuchen_regress_*/
             /tmp/yuchenos-selftest/
+            /tmp/bootdiag.txt
           retention-days: 30
           if-no-files-found: warn
 
       # -------------------------------------------------------------------
-      # 8. 生成 Job Summary（GitHub Actions UI 直接可见）
+      # 9. 生成 Job Summary（GitHub Actions UI 直接可见）
       # -------------------------------------------------------------------
       - name: Generate job summary
         if: always()
@@ -333,6 +374,10 @@ jobs:
           TIMEOUT_SEC: ${{ inputs.timeout_sec }}
           MEM_MB: ${{ inputs.mem_mb }}
           KVM_STATE: ${{ steps.kvmnode.outputs.kvm }}
+          BOOT_HEALTH: ${{ steps.bootdiag.outputs.health }}
+          BOOT_HEALTH_CN: ${{ steps.bootdiag.outputs.health_cn }}
+          BOOT_HARD: ${{ steps.bootdiag.outputs.hard }}
+          BOOT_LAST: ${{ steps.bootdiag.outputs.last_stage }}
         run: |
           LOG_DIR=$(ls -dt /tmp/yuchen_regress_* 2>/dev/null | head -1)
           MODE_TEXT="自检模式（现场生成 ISO · 静态校验）"
@@ -357,8 +402,22 @@ jobs:
             fi
             echo "| Trigger | ${{ github.event_name }} |"
             echo "| Run ID | \`${{ github.run_id }}\` |"
+            if [ -n "${BOOT_HEALTH}" ] && [ "$BOOT_HEALTH" != "N/A" ]; then
+              echo "| 启动健康度 | \`$BOOT_HEALTH\` (${BOOT_HEALTH_CN}) |"
+              echo "| 硬失败类别 | ${BOOT_HARD} |"
+              echo "| 最后到达阶段 | ${BOOT_LAST} |"
+            fi
             echo ""
           } >> $GITHUB_STEP_SUMMARY
+
+          # 启动阶段诊断全文（GitHub UI 直接可读，不用下载 artifact）
+          if [ -f /tmp/bootdiag.txt ] && [ -s /tmp/bootdiag.txt ]; then
+            echo "### 🔍 启动阶段诊断" >> $GITHUB_STEP_SUMMARY
+            echo '```text' >> $GITHUB_STEP_SUMMARY
+            head -80 /tmp/bootdiag.txt >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
+            echo ""
+          fi
 
           if [ -n "$LOG_DIR" ] && ls "$LOG_DIR"/regress_*.log >/dev/null 2>&1; then
             LOG_FILE=$(ls "$LOG_DIR"/regress_*.log | head -1)
