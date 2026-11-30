@@ -228,15 +228,25 @@ jobs:
           set -o pipefail
           python3 tests/test_bootdiag.py 2>&1 | tee /tmp/st_bootdiag.log
 
+      - name: "Self-test: trace event analyzer"
+        id: st_traceanalyze
+        continue-on-error: true
+        working-directory: repo
+        run: |
+          set -o pipefail
+          python3 tests/test_traceanalyze.py 2>&1 | tee /tmp/st_traceanalyze.log
+
       - name: "Self-test: verdict"
         if: always()
         run: |
           echo "installer headless : ${{ steps.st_headless.outcome }}"
           echo "peripheral compat  : ${{ steps.st_peripheral.outcome }}"
           echo "boot stage diag    : ${{ steps.st_bootdiag.outcome }}"
+          echo "trace analyzer     : ${{ steps.st_traceanalyze.outcome }}"
           if [ "${{ steps.st_headless.outcome }}" != "success" ] || \
              [ "${{ steps.st_peripheral.outcome }}" != "success" ] || \
-             [ "${{ steps.st_bootdiag.outcome }}" != "success" ]; then
+             [ "${{ steps.st_bootdiag.outcome }}" != "success" ] || \
+             [ "${{ steps.st_traceanalyze.outcome }}" != "success" ]; then
             echo "::error::安装器自测未通过 —— 见上方 step 输出"
             exit 1
           fi
@@ -258,7 +268,10 @@ jobs:
             # ---- 自检模式：现场生成，保证 CI 链路本身可验证 ----
             MODE="selftest"
             echo "ℹ️  未提供 ISO 链接 → 进入自检模式（生成自检 ISO，跑静态校验链路）"
-            bash repo/scripts/make-selftest-iso.sh /tmp/yuchenos-selftest
+            # TRACE_PROBE=1：注入调度采集探针，让 QEMU 实测段能拿到真实
+            # sched_wakeup/sched_switch 证据供 core/traceanalyze.py 分析。
+            # 探针在 guest 内采集（tracefs 属于被测内核自己）。
+            TRACE_PROBE=1 bash repo/scripts/make-selftest-iso.sh /tmp/yuchenos-selftest
             ISO_PATH="/tmp/yuchenos-selftest/yuchenos-selftest.iso"
             echo "自检 ISO: $ISO_PATH ($(stat -c %s "$ISO_PATH") 字节)"
           else
@@ -346,6 +359,47 @@ jobs:
           } >> $GITHUB_OUTPUT
 
       # -------------------------------------------------------------------
+      # 7b. 调度事件分析
+      #     bootdiag 从串口日志判断失败性质（waiting/starvation），那是间接证据。
+      #     调度证据是直接的：sched_wakeup（可运行）→ sched_switch（真拿到 CPU）
+      #     按 PID 配对，算出「谁在等谁、等了多久」。方法论来自内核教程第 26 章。
+      # -------------------------------------------------------------------
+      - name: Analyze trace events
+        id: traceanalyze
+        if: always()
+        working-directory: repo
+        run: |
+          set +e
+          SERIAL=$(ls /tmp/yuchen_regress_*/serial.log 2>/dev/null | head -1)
+          if [ -z "$SERIAL" ] || [ ! -s "$SERIAL" ]; then
+            echo "ℹ️  无串口日志，跳过调度分析"
+            echo "verdict=N/A" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+          if ! grep -q "YUCHEN-TRACE-PROBE-BEGIN" "$SERIAL"; then
+            echo "ℹ️  串口日志无调度探针标记（该 ISO 未注入探针），跳过调度分析"
+            echo "verdict=N/A" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+          # 抽出探针输出段
+          sed -n '/YUCHEN-TRACE-PROBE-BEGIN/,/YUCHEN-TRACE-PROBE-END/p' "$SERIAL" \
+            | grep -vE 'YUCHEN-TRACE-PROBE-(BEGIN|END)' | sed 's/\r$//' \
+            > /tmp/trace-raw.txt
+          if [ ! -s /tmp/trace-raw.txt ]; then
+            echo "⚠️  探针有标记但无有效 trace 内容"
+            echo "verdict=NO_DATA" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+          python3 -m core.traceanalyze /tmp/trace-raw.txt 2>&1 | tee /tmp/traceanalyze.txt | head -80
+          python3 -m core.traceanalyze /tmp/trace-raw.txt --shell > /tmp/traceanalyze.env 2>/dev/null
+          cat /tmp/traceanalyze.env 2>/dev/null
+          {
+            echo "verdict=$(grep '^TRACE_VERDICT=' /tmp/traceanalyze.env 2>/dev/null | cut -d= -f2)"
+            echo "starved=$(grep '^TRACE_STARVED=' /tmp/traceanalyze.env 2>/dev/null | cut -d= -f2)"
+            echo "never=$(grep '^TRACE_NEVER_SCHED=' /tmp/traceanalyze.env 2>/dev/null | cut -d= -f2)"
+          } >> $GITHUB_OUTPUT
+
+      # -------------------------------------------------------------------
       # 8. 上传日志 artifact
       # -------------------------------------------------------------------
       - name: Upload regression logs
@@ -358,6 +412,8 @@ jobs:
             /tmp/yuchen_regress_*/
             /tmp/yuchenos-selftest/
             /tmp/bootdiag.txt
+            /tmp/traceanalyze.txt
+            /tmp/trace-raw.txt
           retention-days: 30
           if-no-files-found: warn
 
@@ -378,6 +434,9 @@ jobs:
           BOOT_HEALTH_CN: ${{ steps.bootdiag.outputs.health_cn }}
           BOOT_HARD: ${{ steps.bootdiag.outputs.hard }}
           BOOT_LAST: ${{ steps.bootdiag.outputs.last_stage }}
+          TRACE_VERDICT: ${{ steps.traceanalyze.outputs.verdict }}
+          TRACE_STARVED: ${{ steps.traceanalyze.outputs.starved }}
+          TRACE_NEVER: ${{ steps.traceanalyze.outputs.never }}
         run: |
           LOG_DIR=$(ls -dt /tmp/yuchen_regress_* 2>/dev/null | head -1)
           MODE_TEXT="自检模式（现场生成 ISO · 静态校验）"
@@ -407,6 +466,15 @@ jobs:
               echo "| 硬失败类别 | ${BOOT_HARD} |"
               echo "| 最后到达阶段 | ${BOOT_LAST} |"
             fi
+            if [ -n "${TRACE_VERDICT}" ] && [ "$TRACE_VERDICT" != "N/A" ]; then
+              echo "| 调度结论 | \`${TRACE_VERDICT}\` |"
+              if [ -n "${TRACE_STARVED}" ] && [ "$TRACE_STARVED" != "-" ]; then
+                echo "| 长等待进程 | ${TRACE_STARVED} |"
+              fi
+              if [ -n "${TRACE_NEVER}" ] && [ "$TRACE_NEVER" != "-" ]; then
+                echo "| 唤醒未运行 | ${TRACE_NEVER} |"
+              fi
+            fi
             echo ""
           } >> $GITHUB_STEP_SUMMARY
 
@@ -415,6 +483,19 @@ jobs:
             echo "### 🔍 启动阶段诊断" >> $GITHUB_STEP_SUMMARY
             echo '```text' >> $GITHUB_STEP_SUMMARY
             head -80 /tmp/bootdiag.txt >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
+            echo ""
+          fi
+
+          # 调度事件分析全文
+          if [ -f /tmp/traceanalyze.txt ] && [ -s /tmp/traceanalyze.txt ]; then
+            echo "### ⏱️ 调度事件分析" >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "> 来自 guest 内采集的 sched_wakeup / sched_switch 配对证据。" \
+                 "bootdiag 判断失败性质，调度证据给出直接佐证。" >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo '```text' >> $GITHUB_STEP_SUMMARY
+            head -60 /tmp/traceanalyze.txt >> $GITHUB_STEP_SUMMARY
             echo '```' >> $GITHUB_STEP_SUMMARY
             echo ""
           fi

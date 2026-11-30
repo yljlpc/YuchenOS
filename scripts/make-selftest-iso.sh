@@ -78,6 +78,28 @@ ok "rootfs.img = $(stat -c %s "$WORK/rootfs.img") 字节"
 
 # ---------- 3. 造 initramfs（含自检探针） ----------
 say "=== 3/5 造 initramfs.cpio.zst ==="
+# 可选注入调度采集探针（TRACE_PROBE=1）。
+# 注入后 initramfs 里带 /yuchen-trace-probe.sh，init 会调用它采集
+# sched_wakeup / sched_switch，供 core/traceanalyze.py 分析。
+# 不注入时行为与原来完全一致 —— 静态校验路径不依赖它。
+TRACE_PROBE="${TRACE_PROBE:-0}"
+
+if [[ "$TRACE_PROBE" == "1" ]]; then
+cat > "$WORK/initramfs/init" <<'EOF'
+#!/bin/sh
+# 自检探针：真实发行版这里会挂载 rootfs 并 switch_root
+echo "YUCHEN-SELFTEST-PROBE: initramfs up"
+
+# ---- 调度事件采集（供 traceanalyze 分析）----
+# 必须在 poweroff 之前采 —— 关机后 tracefs 就不存在了。
+echo "YUCHEN-TRACE-PROBE-BEGIN"
+sh /yuchen-trace-probe.sh "${YUCHEN_TRACE_SECONDS:-3}" 2>&1
+echo "YUCHEN-TRACE-PROBE-END"
+
+echo "YUCHEN-DEBIAN-PROBE-DONE"
+poweroff -f 2>/dev/null || halt -f 2>/dev/null
+EOF
+else
 cat > "$WORK/initramfs/init" <<'EOF'
 #!/bin/sh
 # 自检探针：真实发行版这里会挂载 rootfs 并 switch_root
@@ -85,7 +107,20 @@ echo "YUCHEN-SELFTEST-PROBE: initramfs up"
 echo "YUCHEN-DEBIAN-PROBE-DONE"
 poweroff -f 2>/dev/null || halt -f 2>/dev/null
 EOF
+fi
 chmod +x "$WORK/initramfs/init"
+
+if [[ "$TRACE_PROBE" == "1" ]]; then
+    PROBE_SRC="$(cd "$(dirname "$0")/.." && pwd)/installer-vm/yuchen-trace-probe.sh"
+    if [[ -f "$PROBE_SRC" ]]; then
+        cp "$PROBE_SRC" "$WORK/initramfs/yuchen-trace-probe.sh"
+        chmod +x "$WORK/initramfs/yuchen-trace-probe.sh"
+        ok "已注入调度采集探针 yuchen-trace-probe.sh"
+    else
+        say "  [!!] 找不到探针脚本: $PROBE_SRC（跳过注入）"
+    fi
+fi
+
 ( cd "$WORK/initramfs" && find . -print0 | cpio --null -o -H newc ) 2>/dev/null \
   | zstd -q -o "$TREE/boot/initramfs.cpio.zst" -f
 ok "initramfs.cpio.zst = $(stat -c %s "$TREE/boot/initramfs.cpio.zst") 字节"

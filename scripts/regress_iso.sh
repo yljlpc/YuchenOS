@@ -416,6 +416,80 @@ if [[ "$QEMU_RESULT" == "PENDING" ]]; then
     log "  诊断报告: $DIAG_REPORT"
   fi
 
+  # ------------------------------------------------------------------
+  # 调度证据分析（可选，需要 initramfs 注入 trace 探针）
+  # ------------------------------------------------------------------
+  # bootdiag 从**串口日志**判断失败性质（waiting / starvation），
+  # 但那是间接证据。调度证据是直接的：
+  #   sched_wakeup  = 进程变为可运行（起点）
+  #   sched_switch  = 进程真正拿到 CPU（终点）
+  # 两者按 PID 配对，才能算出「谁在等谁、等了多久」。
+  # 这条方法论来自《Linux 内核》第 26 章。
+  #
+  # 注意：tracefs 属于被测内核自己，必须在 guest 内采集；
+  # 宿主侧 tracefs 采到的是宿主内核的数据，与被测系统无关。
+  if [[ -f "$SERIAL_LOG" ]] && grep -q "YUCHEN-TRACE-PROBE-BEGIN" "$SERIAL_LOG"; then
+    echo "" | tee -a "$LOG_FILE"
+    log "=== 调度事件分析 ==="
+    TRACE_RAW="$WORKDIR/trace-raw.txt"
+    TRACE_REPORT="$WORKDIR/traceanalyze.txt"
+    TRACE_SHELL="$WORKDIR/traceanalyze.env"
+
+    # 从串口日志里抽出探针输出段（探针输出夹在 BEGIN/END 标记之间）
+    sed -n '/YUCHEN-TRACE-PROBE-BEGIN/,/YUCHEN-TRACE-PROBE-END/p' "$SERIAL_LOG" \
+      | grep -vE 'YUCHEN-TRACE-PROBE-(BEGIN|END)' \
+      | sed 's/\r$//' > "$TRACE_RAW"
+
+    META_LINE="$(grep -oE 'YUCHEN_TRACE_META=.*' "$SERIAL_LOG" | head -1)"
+    if [[ -n "$META_LINE" ]]; then
+      log "  采集元数据: $META_LINE"
+    fi
+
+    if [[ ! -s "$TRACE_RAW" ]]; then
+      warn "  ⚠ 探针有标记但无有效 trace 内容 —— 可能是 guest 内无 tracefs 或无 trace-cmd"
+    else
+      if PYTHONPATH="$REPO_ROOT" python3 -m core.traceanalyze "$TRACE_RAW" \
+          > "$TRACE_REPORT" 2>&1; then
+        TRACE_RC=0
+      else
+        TRACE_RC=$?
+      fi
+      PYTHONPATH="$REPO_ROOT" python3 -m core.traceanalyze "$TRACE_RAW" --shell \
+        > "$TRACE_SHELL" 2>/dev/null || true
+
+      sed -n '1,120p' "$TRACE_REPORT" | while IFS= read -r l; do log "  $l"; done
+
+      DIAG_T_VERDICT="NO_DATA"; DIAG_T_STARVED="-"; DIAG_T_NEVER="-"
+      if [[ -f "$TRACE_SHELL" ]]; then
+        # shellcheck disable=SC1090
+        eval "$(grep -E '^(TRACE_VERDICT|TRACE_STARVED|TRACE_NEVER_SCHED)=' "$TRACE_SHELL" || true)"
+        DIAG_T_VERDICT="${TRACE_VERDICT:-NO_DATA}"
+        DIAG_T_STARVED="${TRACE_STARVED:--}"
+        DIAG_T_NEVER="${TRACE_NEVER_SCHED:--}"
+      fi
+
+      case "$DIAG_T_VERDICT" in
+        HEALTHY)
+          log "  ✓ 调度 HEALTHY —— 唤醒/切入配对正常，无饥饿"
+          ;;
+        STARVED)
+          err "  ✗ 调度 STARVED —— 存在调度饥饿（被抢占: $DIAG_T_NEVER, 长等待: $DIAG_T_STARVED）"
+          err "    这证实了 bootdiag 的 starvation 怀疑：进程可运行但拿不到 CPU"
+          [[ "$QEMU_RESULT" == PASS* ]] && QEMU_RESULT="FAIL(starved: $DIAG_T_NEVER)"
+          ;;
+        WAITING)
+          warn "  ⚠ 调度 WAITING —— 有唤醒未完成，但不像被抢占（更可能是等条件）"
+          ;;
+        *)
+          warn "  ⚠ 调度证据不足（$DIAG_T_VERDICT）—— 无法给出调度层结论"
+          ;;
+      esac
+      log "  调度报告: $TRACE_REPORT"
+    fi
+  else
+    log "  （未检测到调度探针标记，跳过调度分析 —— 需 TRACE_PROBE=1 生成 ISO）"
+  fi
+
   [[ "$QEMU_RESULT" == FAIL* ]] && fail "QEMU 实测未通过"
 fi
 
