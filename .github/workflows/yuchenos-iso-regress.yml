@@ -1,0 +1,262 @@
+# GitHub Actions 工作流：YuchenOS ISO 回归测试
+# 复制到 .github/workflows/yuchenos-iso-regress.yml 即可使用
+#
+# 触发方式：
+# 1. 手动：Actions → YuchenOS ISO Regression Test → Run workflow → 填入 ISO 下载链接
+# 2. Release 发布时自动：取消注释 release 触发器
+# 3. 被其他 workflow 调用：uses: ./.github/workflows/yuchenos-iso-regress.yml
+
+name: YuchenOS ISO Regression Test
+
+on:
+  workflow_dispatch:
+    inputs:
+      iso_url:
+        description: 'ISO 下载链接（HTTP/HTTPS，或 GitHub Release assets URL）'
+        required: true
+        type: string
+      iso_sha256:
+        description: 'ISO SHA256 校验值（可选，强烈建议填写）'
+        required: false
+        type: string
+      timeout_sec:
+        description: 'QEMU 最大等待秒数'
+        required: false
+        default: '120'
+        type: string
+      mem_mb:
+        description: 'QEMU 内存大小'
+        required: false
+        default: '2048'
+        type: string
+
+  # 取消注释以在 Release 发布时自动跑回归
+  # release:
+  #   types: [published]
+
+  # 也可被其他 workflow 调用
+  # workflow_call:
+  #   inputs:
+  #     iso_url:
+  #       required: true
+  #       type: string
+  #     iso_sha256:
+  #       required: false
+  #       type: string
+  #     timeout_sec:
+  #       required: false
+  #       type: string
+  #       default: '120'
+  #     mem_mb:
+  #       required: false
+  #       type: string
+  #       default: '2048'
+  #   outputs:
+  #     result:
+  #       description: 'PASS 或 FAIL'
+  #       value: ${{ jobs.regress.outputs.result }}
+  #     log_artifact:
+  #       description: '日志 artifact 名称'
+  #       value: ${{ jobs.regress.outputs.log_artifact }}
+
+permissions:
+  contents: read
+  actions: read
+  checks: write
+
+jobs:
+  regress:
+    name: ISO Regression Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      result: ${{ steps.regress.outputs.result }}
+      log_artifact: ${{ steps.upload-logs.outputs.artifact-name }}
+
+    steps:
+      # -------------------------------------------------------------------
+      # 1. 准备回归脚本（假设脚本已在仓库 scripts/ 目录）
+      #    若脚本在别处，用 actions/checkout@v4 指定 path 或 repository
+      # -------------------------------------------------------------------
+      - name: Checkout repository (for regress script)
+        uses: actions/checkout@v4
+        with:
+          path: repo
+          # 如果脚本在独立 repo，改为：
+          # repository: 'your-org/yuchenos-regress-script'
+          # token: ${{ secrets.GH_TOKEN }}
+
+      - name: Verify regress script exists
+        run: |
+          ls -la repo/scripts/regress_iso.sh || ls -la repo/regress_iso.sh
+          if [ -f repo/scripts/regress_iso.sh ]; then
+            echo "SCRIPT_PATH=repo/scripts/regress_iso.sh" >> $GITHUB_ENV
+          else
+            echo "SCRIPT_PATH=repo/regress_iso.sh" >> $GITHUB_ENV
+          fi
+
+      # -------------------------------------------------------------------
+      # 2. 安装依赖（优先系统包；失败则走用户态安装脚本）
+      # -------------------------------------------------------------------
+      - name: Install dependencies (system packages)
+        id: sysdeps
+        continue-on-error: true
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            qemu-system-x86 qemu-system-data seabios ipxe-qemu vgabios \
+            xorriso e2fsprogs util-linux coreutils curl
+
+      # -------------------------------------------------------------------
+      # 3. KVM 设备节点：探测 /dev/kvm，缺失则尝试修复（GH Actions
+      #    ubuntu-latest 默认有 KVM；自建 runner 可能缺失）
+      # -------------------------------------------------------------------
+      - name: Ensure KVM device node
+        id: kvmnode
+        continue-on-error: true
+        run: |
+          (bash repo/scripts/kvm-node-setup.sh || bash repo/kvm-node-setup.sh || echo "KVM node unavailable, will fall back to TCG")
+          if [ -e /dev/kvm ]; then
+            echo "kvm=available" >> $GITHUB_OUTPUT
+          else
+            echo "kvm=unavailable" >> $GITHUB_OUTPUT
+          fi
+
+      # -------------------------------------------------------------------
+      # 4. 回退方案：系统包装不上时，用用户态安装脚本（无需 root）
+      #    产物: $HOME/qemu-user/qemu.sh（KVM 自动探测，缺失回退 TCG）。
+      #    regress_iso.sh 已能自动探测该路径。
+      # -------------------------------------------------------------------
+      - name: Install QEMU userspace (fallback, no root needed)
+        id: userqemu
+        if: always()
+        continue-on-error: true
+        run: |
+          if command -v qemu-system-x86_64 >/dev/null 2>&1; then
+            echo "✅ System QEMU available, skipping userspace install"
+            exit 0
+          fi
+          echo "⚠️  System QEMU not found, installing userspace version..."
+          bash repo/scripts/qemu-userspace-install.sh "$HOME/qemu-user" 2>/dev/null \
+            || bash repo/qemu-userspace-install.sh "$HOME/qemu-user"
+          "$HOME/qemu-user/qemu.sh" --version
+          echo "QEMU_BIN=$HOME/qemu-user/qemu.sh" >> $GITHUB_ENV
+          echo "✅ Userspace QEMU installed"
+
+      # -------------------------------------------------------------------
+      # 3. 下载 ISO
+      # -------------------------------------------------------------------
+      - name: Download ISO
+        id: download
+        env:
+          ISO_URL: ${{ github.event.inputs.iso_url }}
+          ISO_SHA256: ${{ github.event.inputs.iso_sha256 }}
+        run: |
+          ISO_PATH="/tmp/yuchenos-test.iso"
+          echo "Downloading ISO from $ISO_URL ..."
+          curl -L -f --retry 3 --retry-delay 5 -o "$ISO_PATH" "$ISO_URL"
+          echo "iso_path=$ISO_PATH" >> $GITHUB_OUTPUT
+
+          if [ -n "$ISO_SHA256" ]; then
+            ACTUAL=$(sha256sum "$ISO_PATH" | awk '{print $1}')
+            if [ "$ACTUAL" != "$ISO_SHA256" ]; then
+              echo "❌ SHA256 mismatch!"
+              echo "  Expected: $ISO_SHA256"
+              echo "  Actual:   $ACTUAL"
+              exit 1
+            fi
+            echo "✅ SHA256 verified: $ACTUAL"
+          else
+            echo "⚠️ 未提供 SHA256，跳过校验（建议提供）"
+          fi
+
+      # -------------------------------------------------------------------
+      # 4. 运行回归测试
+      # -------------------------------------------------------------------
+      - name: Run regression test
+        id: regress
+        env:
+          TIMEOUT_SEC: ${{ github.event.inputs.timeout_sec }}
+          MEM_MB: ${{ github.event.inputs.mem_mb }}
+        run: |
+          chmod +x "$SCRIPT_PATH"
+          set +e
+          "$SCRIPT_PATH" "${{ steps.download.outputs.iso_path }}"
+          REGRESS_EXIT=$?
+          set -e
+          echo "regress_exit=$REGRESS_EXIT" >> $GITHUB_OUTPUT
+          if [ $REGRESS_EXIT -eq 0 ]; then
+            echo "result=PASS" >> $GITHUB_OUTPUT
+            echo "✅ REGRESSION TEST: PASS"
+          else
+            echo "result=FAIL" >> $GITHUB_OUTPUT
+            echo "❌ REGRESSION TEST: FAIL (exit code: $REGRESS_EXIT)"
+          fi
+
+      # -------------------------------------------------------------------
+      # 5. 上传日志 artifact
+      # -------------------------------------------------------------------
+      - name: Upload regression logs
+        id: upload-logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: regress-logs-${{ steps.regress.outputs.result }}-${{ github.run_id }}
+          path: /tmp/yuchen_regress_*/
+          retention-days: 30
+          if-no-files-found: warn
+
+      # -------------------------------------------------------------------
+      # 6. 生成 Job Summary（GitHub Actions UI 直接可见）
+      # -------------------------------------------------------------------
+      - name: Generate job summary
+        if: always()
+        run: |
+          RESULT="${{ steps.regress.outputs.result }}"
+          LOG_DIR=$(ls -dt /tmp/yuchen_regress_* 2>/dev/null | head -1)
+
+          {
+            echo "## 🧪 YuchenOS ISO Regression Test: **$RESULT**"
+            echo ""
+            echo "| 项目 | 值 |"
+            echo "|------|-----|"
+            echo "| ISO URL | \`${{ github.event.inputs.iso_url }}\` |"
+            echo "| SHA256 | ${{ github.event.inputs.iso_sha256 || '未提供' }} |"
+            echo "| Timeout | ${{ github.event.inputs.timeout_sec }}s |"
+            echo "| Memory | ${{ github.event.inputs.mem_mb }}MB |"
+            echo "| Runner | \`${{ runner.os }}\` / \`${{ runner.arch }}\` |"
+            echo "| KVM 节点 | \`${{ steps.kvmnode.outputs.kvm || 'unknown' }}\` |"
+            if [ -n "${{ env.QEMU_BIN }}" ]; then
+              echo "| QEMU | 用户态 \`${{ env.QEMU_BIN }}\` |"
+            else
+              echo "| QEMU | 系统包 \$(command -v qemu-system-x86_64) |"
+            fi
+            echo "| Trigger | ${{ github.event_name }} |"
+            echo "| Run ID | \`${{ github.run_id }}\` |"
+            echo ""
+          } >> $GITHUB_STEP_SUMMARY
+
+          if [ -n "$LOG_DIR" ] && [ -f "$LOG_DIR/regress_"*".log" ]; then
+            LOG_FILE=$(ls "$LOG_DIR"/regress_*.log | head -1)
+            echo "### 📋 回归测试日志（最后 60 行）" >> $GITHUB_STEP_SUMMARY
+            echo '```text' >> $GITHUB_STEP_SUMMARY
+            tail -60 "$LOG_FILE" >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+          fi
+
+          if [ -n "$LOG_DIR" ] && [ -f "$LOG_DIR/serial.log" ]; then
+            echo "### 📟 串口控制台输出（最后 100 行）" >> $GITHUB_STEP_SUMMARY
+            echo '```text' >> $GITHUB_STEP_SUMMARY
+            tail -100 "$LOG_DIR/serial.log" >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
+          fi
+
+      # -------------------------------------------------------------------
+      # 6. 失败时让 Job 标红
+      # -------------------------------------------------------------------
+      - name: Fail job on regression failure
+        if: steps.regress.outputs.result == 'FAIL'
+        run: |
+          echo "::error::ISO regression test FAILED — see logs artifact and job summary"
+          exit 1
