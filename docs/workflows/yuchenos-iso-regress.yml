@@ -201,10 +201,36 @@ jobs:
           ls -d /sys/bus/usb/devices/*/ 2>/dev/null | wc -l
 
       - name: "Self-test: installer headless"
-        run: python3 tests/test_headless.py
+        id: st_headless
+        # ⚠ 必须 working-directory: repo —— checkout 用了 path: repo，
+        #   代码在子目录里，workspace 根下没有 tests/。
+        # continue-on-error：让两个自测都跑完，一次就能看到全部结果，
+        # 而不是第一个失败就中断、后面的测试根本没执行。
+        continue-on-error: true
+        working-directory: repo
+        run: |
+          set -o pipefail
+          python3 tests/test_headless.py 2>&1 | tee /tmp/st_headless.log
 
       - name: "Self-test: peripheral compatibility"
-        run: python3 tests/test_peripheral.py
+        id: st_peripheral
+        continue-on-error: true
+        working-directory: repo
+        run: |
+          set -o pipefail
+          python3 tests/test_peripheral.py 2>&1 | tee /tmp/st_peripheral.log
+
+      - name: "Self-test: verdict"
+        if: always()
+        run: |
+          echo "installer headless : ${{ steps.st_headless.outcome }}"
+          echo "peripheral compat  : ${{ steps.st_peripheral.outcome }}"
+          if [ "${{ steps.st_headless.outcome }}" != "success" ] || \
+             [ "${{ steps.st_peripheral.outcome }}" != "success" ]; then
+            echo "::error::安装器自测未通过 —— 见上方 step 输出"
+            exit 1
+          fi
+          echo "✅ 安装器自测全部通过"
 
       # -------------------------------------------------------------------
       # 5. 准备 ISO：给了链接就下载；没给就现场生成自检 ISO
