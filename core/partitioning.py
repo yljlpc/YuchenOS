@@ -57,11 +57,19 @@ class PartitionPlan:
 # 护栏
 # ---------------------------------------------------------------------------
 def _guard(disk: hardware.Disk) -> Optional[str]:
-    """返回拦截原因；None 表示允许。"""
+    """返回拦截原因；None 表示允许。
+
+    ⚠ 三类都必须拦：系统盘 / 安装介质盘 / **使用中的盘**。
+    历史上 hardware.detect() 已在第三类上打了 is_in_use 标记，但本函数
+    只消费了前两个 —— 结果「非系统盘但挂着活动挂载点」的盘能绕过护栏
+    被写盘。三个判断缺一不可。
+    """
     if disk.is_system_disk:
         return f"系统盘 {disk.name}：{disk.guardrail}"
     if disk.is_media_disk:
         return f"安装介质 {disk.name}：{disk.guardrail}"
+    if disk.is_in_use:
+        return f"使用中的磁盘 {disk.name}：{disk.guardrail}"
     return None
 
 

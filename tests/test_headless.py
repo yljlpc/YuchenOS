@@ -20,6 +20,29 @@ def _writable_test_disks() -> list:
     return [d]
 
 
+def _guarded_test_disks() -> list:
+    """构造三块「应被护栏拦截」的合成盘，覆盖全部三类拦截原因。
+
+    用合成盘而不是真实硬件来验证护栏，理由有二：
+      1. 护栏逻辑必须与运行环境的硬件形态解耦 —— 容器 / overlay 根 /
+         特殊虚拟化下可能根本识别不出系统盘，用硬件做断言会误报失败；
+      2. 合成盘能稳定覆盖三类原因，尤其是 is_in_use（使用中的盘），
+         这类在真实机器上很难稳定复现。
+    """
+    out = []
+    for name, attr, why in (
+        ("sdg", "is_system_disk", "系统盘"),
+        ("sdh", "is_media_disk", "安装介质"),
+        ("sdi", "is_in_use", "使用中的盘"),
+    ):
+        d = hardware.Disk(name=name, size_bytes=465 * 1024 ** 3)
+        setattr(d, attr, True)
+        d.guardrail = f"{why}（合成），禁止写入"
+        d.partitions = []
+        out.append(d)
+    return out
+
+
 def detect_and_guard() -> None:
     disks = hardware.detect()
     print(f"[1] 探测到 {len(disks)} 块整盘:")
@@ -28,9 +51,14 @@ def detect_and_guard() -> None:
         print(f"    {d.name:<10} {hardware.format_size(d.size_bytes):>8}  {tag}")
     # 护栏断言：系统盘必须被拦截
     sys_root = next((d for d in disks if d.is_system_disk), None)
-    assert sys_root, "应至少识别出 1 块系统盘"
-    assert not sys_root.usable(), "系统盘必须被护栏拦截"
-    print(f"    ✓ 系统盘 {sys_root.name} 被护栏正确拦截")
+    if sys_root is None:
+        # 容器 / overlay 根 / 特殊虚拟化下可能没有可识别的系统盘。
+        # 此时不能用硬件形态做断言，但必须显式说明 —— 不能静默跳过。
+        print("    ! 当前环境未探测到系统盘（容器 / overlay 根 / 特殊虚拟化），"
+              "硬件侧断言跳过；三类护栏由 [2] 的合成盘覆盖")
+    else:
+        assert not sys_root.usable(), "系统盘必须被护栏拦截"
+        print(f"    ✓ 系统盘 {sys_root.name} 被护栏正确拦截")
     # 新增：介质/in-use 护栏也必须生效（Ventoy 数据盘、带挂载的盘都拦截）
     for d in disks:
         if d.is_media_disk or d.is_in_use:
@@ -39,17 +67,30 @@ def detect_and_guard() -> None:
 
 
 def partition_guard() -> None:
+    # ① 合成盘：对三类护栏目标建计划必须全部失败（不依赖真实硬件）
+    guarded = _guarded_test_disks()
+    pool = guarded + _writable_test_disks()
+    for d in guarded:
+        try:
+            partitioning.make_plan(d.name, pool, dry_run=True)
+            raise AssertionError(f"对 {d.guardrail} 建计划不应成功")
+        except PermissionError as e:
+            print(f"[2] ✓ 护栏拦截 {d.name}（{d.guardrail}）：{e}")
+
+    # ② 真实硬件：若存在系统盘，同样必须被拦截
     disks = hardware.detect()
-    sys_disk = next(d.name for d in disks if d.is_system_disk)
-    # 试图对系统盘建分区计划必须失败
-    try:
-        partitioning.make_plan(sys_disk, disks, dry_run=True)
-        raise AssertionError("对系统盘建计划不应成功")
-    except PermissionError as e:
-        print(f"[2] ✓ 分区护栏拦截系统盘 {sys_disk}: {e}")
-    # 对可写盘 dry-run 成功（用合成可写盘，避免依赖真实硬件）
-    disks = disks + _writable_test_disks()
-    p = partitioning.make_plan("sdz", disks, dry_run=True)
+    sys_disk = next((d.name for d in disks if d.is_system_disk), None)
+    if sys_disk:
+        try:
+            partitioning.make_plan(sys_disk, disks, dry_run=True)
+            raise AssertionError("对系统盘建计划不应成功")
+        except PermissionError as e:
+            print(f"[2a] ✓ 分区护栏拦截真实系统盘 {sys_disk}: {e}")
+    else:
+        print("[2a] ! 无真实系统盘可测（三类护栏已由合成盘覆盖）")
+
+    # ③ 对可写盘 dry-run 成功（用合成可写盘，避免依赖真实硬件）
+    p = partitioning.make_plan("sdz", pool, dry_run=True)
     partitioning.execute(p)
     print(f"[3] ✓ sdz dry-run 计划生成 {len(p.actions)} 个动作")
     for line in p.log:
@@ -62,7 +103,7 @@ def partition_guard() -> None:
     print("[3a] ✓ dry-run 预览未被护栏提前阻断")
 
     # 回归：真写模式护栏强度不得因此放松
-    p_write = partitioning.make_plan("sdz", disks, dry_run=False)
+    p_write = partitioning.make_plan("sdz", pool, dry_run=False)
     partitioning.execute(p_write, allow_write=True)
     assert any("护栏拦截" in l or "不存在" in l for l in p_write.log), \
         "真写模式必须仍被护栏拦截"
