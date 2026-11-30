@@ -19,10 +19,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Optional
 
-from . import hardware, partitioning, install
+from . import hardware, partitioning, install, peripheral
 
 
-STAGES = ["WELCOME", "LANGUAGE", "KEYMAP", "DISK", "MIRROR", "USER", "ADVANCED", "INSTALL", "DONE"]
+STAGES = ["WELCOME", "LANGUAGE", "KEYMAP", "DISK", "MIRROR", "USER",
+          "ADVANCED", "PERIPHERAL", "INSTALL", "DONE"]
 
 
 @dataclass
@@ -48,6 +49,7 @@ class Wizard:
     plan: Optional[partitioning.PartitionPlan] = None
     ip: Optional[install.InstallPlan] = None
     errors: list = field(default_factory=list)
+    peripherals: list = field(default_factory=list)   # 外设体检结论
     _disks_loaded: bool = False
 
     # ---- 导航 ----
@@ -80,6 +82,21 @@ class Wizard:
     def usable_disks(self) -> list[hardware.Disk]:
         return [d for d in self.disks if d.usable()]
 
+    def scan_peripherals(self, force: bool = False) -> list:
+        """
+        扫描 USB 外设并生成兼容性体检结论。
+
+        结果缓存在 self.peripherals：进入 PERIPHERAL 阶段扫一次，
+        安装前再扫一次（force=True）以覆盖安装期间接入的设备。
+        """
+        if force or not self.peripherals:
+            self.peripherals = peripheral.scan()
+        return self.peripherals
+
+    def peripheral_summary(self) -> dict:
+        """外设体检汇总（供 GUI 状态条与最终报告）。"""
+        return peripheral.summary(self.scan_peripherals())
+
     # ---- 校验（进入下一阶段的门槛）----
     def validate(self) -> bool:
         self.errors = []
@@ -106,6 +123,8 @@ class Wizard:
         """生成分区 + 复制 + 引导计划并执行（默认 dry-run）。"""
         if not self.validate():
             return False
+        # 安装前重扫外设：覆盖安装期间才接入的设备（如中途插上的水冷）
+        self.scan_peripherals(force=True)
         # 分区计划
         try:
             self.plan = partitioning.make_plan(
@@ -156,4 +175,6 @@ class Wizard:
             "errors": self.errors,
             "partition_log": self.plan.log if self.plan else [],
             "install_report": rep,
+            "peripheral_summary": (peripheral.summary(self.peripherals)
+                                   if self.peripherals else {}),
         }

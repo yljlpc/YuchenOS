@@ -17,14 +17,23 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 
 sys.path.insert(0, ".")
-from core import hardware, wizard  # noqa: E402
+from core import hardware, wizard, peripheral  # noqa: E402
 
 
 class YuchenInstaller:
     STAGE_TITLES = {
         "WELCOME": "欢迎", "LANGUAGE": "语言", "KEYMAP": "键盘布局",
         "DISK": "磁盘分区", "MIRROR": "软件源", "USER": "创建用户",
-        "ADVANCED": "高级选项", "INSTALL": "确认并安装", "DONE": "安装完成",
+        "ADVANCED": "高级选项", "PERIPHERAL": "设备体检",
+        "INSTALL": "确认并安装", "DONE": "安装完成",
+    }
+
+    # 体检状态 → 显示色与标签
+    RISK_STYLE = {
+        "ok": ("#0a7d33", "已有开源驱动"),
+        "low": ("#555", "内核已支持"),
+        "medium": ("#b35c00", "需自行处理"),
+        "high": ("#c62828", "大概率 Win-only"),
     }
 
     def __init__(self, root: tk.Tk, allow_write: bool = False):
@@ -161,6 +170,83 @@ class YuchenInstaller:
                  variable=self.home_v, label="% 分配给 /home",
                  length=400).pack(fill="x")
 
+    def _page_peripheral(self):
+        """设备体检页：扫描 USB 外设，告知 Linux 下的可用性与处置方式。"""
+        advices = self.w.scan_peripherals()
+        s = peripheral.summary(advices)
+
+        if not advices:
+            tk.Label(self.body, text="未检测到 USB 外设。",
+                     justify="left", fg="#555").pack(anchor="w")
+            tk.Label(self.body, text="若你使用的是非 USB 外设（PCIe / 板载），"
+                                     "本项检查不适用，可直接下一步。",
+                     justify="left", fg="#888").pack(anchor="w", pady=(8, 0))
+            return
+
+        head = (f"检测到 {s['total']} 个 USB 设备：已有开源驱动 {s['has_driver']} 个，"
+                f"内核原生支持 {s['counts']['low']} 个，"
+                f"需要额外处理 {s['needs_action']} 个")
+        tk.Label(self.body, text=head, justify="left").pack(anchor="w")
+
+        cols = ("name", "status", "vidpid", "cls")
+        tree = ttk.Treeview(self.body, columns=cols, show="headings", height=8)
+        for cid, title, width in (("name", "设备", 220),
+                                  ("status", "状态", 110),
+                                  ("vidpid", "VID:PID", 95),
+                                  ("cls", "接口类", 130)):
+            tree.heading(cid, text=title)
+            tree.column(cid, width=width, anchor="w")
+        tree.pack(fill="both", expand=True, pady=(8, 4))
+        for risk, color in (("ok", "#0a7d33"), ("medium", "#b35c00"),
+                            ("high", "#c62828")):
+            tree.tag_configure(risk, foreground=color)
+
+        amap = {}
+        for i, a in enumerate(advices):
+            iid = f"p{i}"
+            amap[iid] = a
+            tree.insert("", "end", iid=iid, values=(
+                a.device.display_name,
+                a.status_text,
+                a.device.vid_pid,
+                a.device.class_text,
+            ), tags=(a.risk,))
+
+        detail = tk.Text(self.body, height=8, width=70, bg="#f7f7f7",
+                         wrap="word", relief="flat")
+        detail.pack(fill="both", expand=True, pady=(4, 0))
+        detail.insert("1.0", "选中上表中的设备查看详情与处置建议。")
+        detail.config(state="disabled")
+
+        def on_select(_evt, t=tree, m=amap, d=detail):
+            sel = t.selection()
+            if not sel:
+                return
+            a = m[sel[0]]
+            lines = [f"{a.device.display_name}  ({a.device.vid_pid})", a.title, ""]
+            if a.actions:
+                lines.append("建议：")
+                lines += [f"  → {x}" for x in a.actions]
+            if a.warnings:
+                lines.append("")
+                lines.append("注意：")
+                lines += [f"  ! {x}" for x in a.warnings]
+            d.config(state="normal")
+            d.delete("1.0", "end")
+            d.insert("1.0", "\n".join(lines))
+            d.config(state="disabled")
+
+        tree.bind("<<TreeviewSelect>>", on_select)
+        if amap:
+            first = next(iter(amap))
+            tree.selection_set(first)
+            on_select(None)
+
+        tk.Label(self.body,
+                 text="说明：以上结论在系统安装完成后生效。"
+                      "VID:PID 相同不代表协议相同——通用芯片 ID 的设备需再核对序列号。",
+                 justify="left", fg="#888", wraplength=560).pack(anchor="w", pady=(6, 0))
+
     def _page_install(self):
         self._collect_form()
         # 在预览顶部显示分区摘要
@@ -197,6 +283,23 @@ class YuchenInstaller:
             tk.Label(self.body, text=f"下一步：{ir.get('next','')}").pack(anchor="w", pady=(8, 0))
         for e in rep.get("errors", []):
             tk.Label(self.body, text=f"✗ {e}", fg="red").pack(anchor="w")
+
+        # 外设体检结论：装完之后用户真正要照着做的清单
+        needs = [a for a in self.w.peripherals if a.needs_action]
+        if needs:
+            tk.Label(self.body, text="设备体检结论（装完后需处理）",
+                     font=("", 11, "bold")).pack(anchor="w", pady=(10, 2))
+            for a in needs:
+                color = self.RISK_STYLE.get(a.risk, ("#555", ""))[0]
+                tk.Label(self.body,
+                         text=f"● {a.device.display_name} — {a.status_text}",
+                         fg=color, justify="left").pack(anchor="w")
+                for act in a.actions:
+                    tk.Label(self.body, text=f"    → {act}", fg="#444",
+                             justify="left", wraplength=520).pack(anchor="w")
+                for w in a.warnings:
+                    tk.Label(self.body, text=f"    ! {w}", fg="#8a6d00",
+                             justify="left", wraplength=520).pack(anchor="w")
 
     # ---- 磁盘摘要 / 分区表 ----
     def _disk_summary(self):
