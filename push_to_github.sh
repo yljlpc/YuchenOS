@@ -4,22 +4,32 @@
 # 背景：
 #   目标仓 yljlpc/YuchenOS（公开仓）。旧仓名 YuchenOS- 已失效。
 #
-# token 要求（实测踩坑）：
-#   - Contents: read & write（fine-grained）或 repo（classic）—— 否则 push 403
-#     ⚠️ 别信 REST API 的 permissions.push: True，那是账户级（owner 恒 true），
+# 认证通道有两种，优先级不同：
+#
+#   ① SSH（推荐，无需 token）
+#      - 本机 ~/.ssh/id_ed25519 已授权到 GitHub 账号（ssh -T 返回 "Hi yljlpc!"）
+#      - **SSH 通道不受 workflow scope 限制**，可直接推 .github/workflows/
+#        （该限制只作用于 OAuth/PAT 认证通道）
+#      - 注意：本机 /etc/ssh/ssh_config.d/20-systemd-ssh-proxy.conf 权限异常
+#        （symlink nobody:nogroup），ssh 客户端会报
+#        "Bad owner or permissions on ..." 并导致 git push 失败。
+#        → 用 GIT_SSH_COMMAND="-F /dev/null ..." 绕过（见下方 SSH_CMD）
+#
+#   ② HTTPS + token（备选）
+#      - 需 Contents: read & write（fine-grained）或 repo（classic），否则 push 403
+#        别信 REST API 的 permissions.push: True，那是账户级（owner 恒 true），
 #        不代表 token 自身的细粒度 scope；git push 403 才是真相。
-#   - 若要推 .github/workflows/ 下的文件，还需 workflow scope（classic）
-#     或 Workflows: Read and write（fine-grained），否则 GitHub 拒推该路径。
-#     当前 ci 仓的 workflow 因此暂存于 ci/workflows/，见该目录 README.md。
+#      - 推 .github/workflows/ 还需 workflow scope（classic）
 #
 # 推送布局（两仓历史独立，避免互相污染）：
-#   yuchenos-installer → main（远端为空仓，force 安全）
-#   yuchenos-ci        → ci（新分支，无冲突）
+#   yuchenos-installer -> main
+#   yuchenos-ci        -> ci（新分支，无冲突）
 #
-# 用法（token 走参数或环境变量，**不硬编码进脚本**）：
+# 用法：
+#   ./push_to_github.sh              # 自动探测：SSH 可用则用 SSH，否则回退 token
 #   GH_TOKEN="ghp_XXXX" ./push_to_github.sh
 #   ./push_to_github.sh ghp_XXXX
-set -euo pipefail
+set -uo pipefail
 
 TOKEN="${1:-${GH_TOKEN:-}}"
 REPO="yljlpc/YuchenOS"
@@ -27,12 +37,36 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 INSTALLER_DIR="$HERE"
 CI_DIR="$(cd "$HERE/.." && pwd)/yuchenos-ci"
 
+# 绕过本机 ssh_config.d 的权限异常（-F /dev/null 忽略系统配置）
+SSH_CMD="ssh -F /dev/null -o StrictHostKeyChecking=accept-new -o IdentitiesOnly=yes -i ${HOME}/.ssh/id_ed25519"
+
+AUTH_MODE=""      # ssh | https
 if [ -z "$TOKEN" ]; then
-  echo "✗ 未提供 token。用法：GH_TOKEN=ghp_XXX ./push_to_github.sh  或  ./push_to_github.sh ghp_XXX"
-  exit 2
+  # 探测 SSH：能认证就用 SSH（免 token、免 workflow scope）
+  # 注意：ssh -T 对"认证成功但无 shell 访问"会返回非 0 退出码，
+  #       set -o pipefail 下管道退出码会取 ssh 的失败值 → 必须显式捕获 stdout 判定，
+  #       不能直接用 `ssh ... | grep -q`（否则明明认证成功也判为失败）
+  SSH_PROBE="$(ssh -F /dev/null -o StrictHostKeyChecking=accept-new -o BatchMode=yes \
+                  -T git@github.com 2>&1 || true)"
+  if [ -f "${HOME}/.ssh/id_ed25519" ] && \
+     printf '%s' "$SSH_PROBE" | grep -q "successfully authenticated"; then
+    AUTH_MODE="ssh"
+    echo "=== 认证通道：SSH（免 token，且不受 workflow scope 限制）==="
+  else
+    echo "✗ 未提供 token，且 SSH 未授权。"
+    echo "  二选一："
+    echo "   1) 提供 token：GH_TOKEN=ghp_XXX ./push_to_github.sh"
+    echo "   2) 授权 SSH：把 ${HOME}/.ssh/id_ed25519.pub 加到"
+    echo "      https://github.com/settings/keys （Authentication keys）"
+    exit 2
+  fi
+else
+  AUTH_MODE="https"
+  echo "=== 认证通道：HTTPS + token ==="
 fi
 
-# 校验 token 可用 + 有写权限
+# 校验 token 可用（仅 HTTPS 模式需要）
+if [ "$AUTH_MODE" = "https" ]; then
 echo "=== 校验 token ==="
 # 注意：不用进程替换（< <(...)），部分环境无 /dev/fd 支持；普通管道即可
 LOGIN="$(curl -s -H "Authorization: token $TOKEN" https://api.github.com/user \
@@ -42,12 +76,19 @@ if [ -z "$LOGIN" ]; then
   exit 2
 fi
 echo "  user: $LOGIN"
+fi
 # 探测 write 权限：对远端仓库发一个无害的 POST 类探测（issues 列表读权限即可，
 # 但 403 on git 的真正解法只能换新 token；这里至少确认 token 能认证）
 
 push_branch() {
   local src="$1" dst_branch="$2" force="$3" label="$4"
-  local remote_url="https://yljlpc:$TOKEN@github.com/$REPO.git"
+  local remote_url
+  if [ "$AUTH_MODE" = "ssh" ]; then
+    remote_url="git@github.com:$REPO.git"
+    export GIT_SSH_COMMAND="$SSH_CMD"
+  else
+    remote_url="https://yljlpc:$TOKEN@github.com/$REPO.git"
+  fi
   local out rc attempt
   echo
   echo "=== 推送 $label → $dst_branch${force:+ (force)} ==="
@@ -63,12 +104,14 @@ push_branch() {
     if echo "$out" | grep -qE "workflow.*scope"; then
       echo "$out" | grep -oE "refusing to allow.*" | head -1 | sed 's/^/  ✗ /'
       echo "  → 令牌缺 workflow scope，写入 .github/workflows/ 被 GitHub 拒绝。"
-      echo "    解法见 docs/Actions启用指南.md（网页新建 workflow，或换带 workflow scope 的令牌）"
+      echo "    解法见 docs/Actions执行卡.md（补勾 scope / 改用 SSH 通道）"
       return 5
     fi
-    if echo "$out" | grep -qE "Permission to .* denied|403"; then
+    if echo "$out" | grep -qE "Permission to .* denied|403|Invalid username or token"; then
       echo "$out" | head -3 | sed 's/^/  ✗ /'
-      echo "  → 令牌无写权限。需 Contents: read & write（fine-grained）或 repo（classic）。"
+      echo "  → 令牌无写权限或已失效。需 Contents: read & write（fine-grained）"
+      echo "    或 repo（classic）；推 workflow 还需 workflow scope。"
+      echo "    也可直接改用 SSH 通道（免 token）：见 docs/Actions执行卡.md"
       return 6
     fi
     echo "  [尝试 $attempt] 网络/代理错误，重试中..."
