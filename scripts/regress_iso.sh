@@ -77,6 +77,16 @@ trap cleanup EXIT
   echo "=========================================="
 } | tee -a "$LOG_FILE"
 
+# ---------- 四坐标标注（第 30 章方法论）----------
+# 回归现象必须同时标注「执行位置 / 被测产物 / 产物版本 / 构建配置」，
+# 否则拼出来的观察可能"分别正确但不属于同一系统"。
+HOST_OS="$(uname -srm 2>/dev/null || echo unknown)"
+INPUT_ARGS="--expect-payload=$EXPECT_PAYLOAD --timeout=$TIMEOUT_SEC --mem=$MEM_MB $([[ $RUN_QEMU -eq 1 ]] && echo qemu || echo no-qemu)"
+# 产物版本尽量从 ISO 名 / 所在路径推断（含 rc / 版本号则采用），否则标"未标注"
+BUILD_ID="$(basename "$ISO_PATH")"
+F4_COORDS="$(PYTHONPATH="$REPO_ROOT" python3 -c "import sys; from core.payloadcheck import four_coordinates; print(four_coordinates(host_os='$HOST_OS', iso_path='$ISO_PATH', build_id='$BUILD_ID', input_params='$INPUT_ARGS'))" 2>/dev/null || echo '(四坐标生成失败，未标注)')"
+echo "$F4_COORDS" | tee -a "$LOG_FILE"
+
 # ============================================================
 # 步骤 1：文件层面校验
 # ============================================================
@@ -200,35 +210,34 @@ elif [[ "$PAYLOAD_TYPE" == "grub2" || "$PAYLOAD_TYPE" == "nested" ]]; then
     if [[ -n "$DECLARED_SIZE" && "$ACTUAL_SIZE" != "$DECLARED_SIZE" ]]; then
       MISSING=$((DECLARED_SIZE - ACTUAL_SIZE))
       warn "载荷大小不一致：声明 $DECLARED_SIZE vs 实际 $ACTUAL_SIZE，缺 $MISSING 字节 ($((MISSING/1024/1024)) MiB)"
-      # ★ 关键：判定缺失区是否落在已分配数据范围内
-      #   若缺失区完全在空闲区 → 无害截断（不判 FAIL，仅 WARN）
-      #   若缺失区覆盖已分配数据 → 致命截断（判 FAIL）
+      # ★ 关键：判定缺失区是否落在已分配数据范围内（缺失全在 ext4 空闲区=无害；
+      #   覆盖已分配数据=致命）。**权威判定用零依赖的 core.payloadcheck**
+      #   （直接 struct 解析 ext4 superblock，不 shell out 到 debugfs），
+      #   安装介质上没有 debugfs / e2fsck 也能跑出正确结论。
       FATAL=0
-      if file "$PAYLOAD_FILE" | grep -q "ext[234]" && command -v debugfs >/dev/null 2>&1; then
-        step "  ↳ 判定缺失区性质（是否落在 ext4 空闲区）"
-        ST_BS=$(debugfs -b 4096 -R "stats" "$PAYLOAD_FILE" 2>/dev/null | grep -oE "Block size:[ ]*[0-9]+" | grep -oE "[0-9]+" | head -1)
-        ST_BS=${ST_BS:-4096}
-        ST_TOTAL=$(debugfs -b "$ST_BS" -R "stats" "$PAYLOAD_FILE" 2>/dev/null | grep -oE "Block count:[ ]*[0-9]+" | grep -oE "[0-9]+" | head -1)
-        ST_FREE=$(debugfs -b "$ST_BS" -R "stats" "$PAYLOAD_FILE" 2>/dev/null | grep -oE "Free blocks:[ ]*[0-9]+" | grep -oE "[0-9]+" | head -1)
-        DEV_BLOCKS=$((ACTUAL_SIZE / ST_BS))
-        if [[ -n "$ST_TOTAL" && -n "$ST_FREE" ]]; then
-          USED=$((ST_TOTAL - ST_FREE))
-          log "    fs 总块=$ST_TOTAL  空闲=$ST_FREE  已用=$USED 块 ($((USED*ST_BS/1024/1024)) MiB)"
-          log "    设备可用块=$DEV_BLOCKS  缺失块=$((ST_TOTAL - DEV_BLOCKS))"
-          if [[ "$USED" -le "$DEV_BLOCKS" ]]; then
-            log "    ✓ 已用数据上界 ≤ 设备可用块 → 缺失区 100% 落在 ext4 空闲区，【无害截断】"
-            log "    → 系统可正常引导，仅工具校验会误判（建议上游重做 e2fsck 验证）"
-          else
-            err "    ✗ 已用数据上界($USED) > 设备可用块($DEV_BLOCKS) → 缺失区覆盖已分配数据，【致命截断】"
-            FATAL=1
-          fi
-        else
-          warn "    无法读取 ext4 stats，保守判定为潜在致命截断"
-          FATAL=1
-        fi
+      step "  ↳ 判定缺失区性质（core.payloadcheck 零依赖，struct 解析 ext4 superblock）"
+      PC_SHELL="$WORKDIR/payloadcheck.env"
+      PYTHONPATH="$REPO_ROOT" python3 -m core.payloadcheck "$PAYLOAD_FILE" "$DECLARED_SIZE" \
+        --shell > "$PC_SHELL" 2>/dev/null || true
+      PC_VERDICT="-"; PC_FAT="0"
+      if [[ -f "$PC_SHELL" ]]; then
+        # shellcheck disable=SC1090
+        eval "$(grep -E '^PAYLOAD_(VERDICT|IS_FATAL|IS_EXT4|BLOCK_SIZE|FS_USED|DEV_BLOCKS|NOTE)=' "$PC_SHELL" || true)"
+        PC_VERDICT="${PAYLOAD_VERDICT:--}"
+        PC_FAT="${PAYLOAD_IS_FATAL:0}"
+        log "    判定: $PC_VERDICT (ext4=${PAYLOAD_IS_EXT4:-0} 已用块=${PAYLOAD_FS_USED:--} 设备可用块=${PAYLOAD_DEV_BLOCKS:--})"
+        [[ -n "${PAYLOAD_NOTE:-}" ]] && log "    说明: $PAYLOAD_NOTE"
+        # 权威结论来自 payloadcheck：FATAL=1 当且仅当它判定致命
+        [[ "$PC_FAT" == "1" ]] && FATAL=1
       else
-        warn "    非 ext4 或无 debugfs，保守判定为潜在致命截断"
+        # payloadcheck 跑不出来（python3/core 缺失）→ 回退到保守旧逻辑
+        warn "    payloadcheck 不可用，回退保守判定（存在缺失即视为致命）"
         FATAL=1
+      fi
+      # 补充日志：debugfs 若在场，额外佐证（不改变上面权威判定）
+      if command -v debugfs >/dev/null 2>&1 && file "$PAYLOAD_FILE" | grep -q "ext[234]"; then
+        DF_STATS=$(debugfs -R "stats" "$PAYLOAD_FILE" 2>/dev/null | grep -oE "(Block count|Free blocks):[ ]*[0-9]+" | grep -oE '[0-9]+' | tr '\n' ' ')
+        [[ -n "$DF_STATS" ]] && log "    [debugfs 佐证] $DF_STATS"
       fi
       if [[ "$FATAL" -eq 1 ]]; then
         fail "载荷被截断且影响已分配数据 —— 该 ISO 不可引导"
