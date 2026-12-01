@@ -1,241 +1,28 @@
-# YuchenOS 图形安装器 — 架构与全流程分析文档
+# YuchenOS 安装器与诊断工具集 — 架构文档
 
-> 参照 openKylin 安装器 + Debian Installer（d-i）研发。  
-> 本文件记录完整设计决策、技术路线、证据链与重建要点。
-
----
-
-## 一、背景与目标
-
-### 1.1 问题陈述
-
-YuchenOS 发行版需要一个从 live 介质引导的**完整图形安装流程**：探测硬件 → 分区 → 复制根文件系统 → 配置引导器 → 完成并重启到已安装的桌面系统。
-
-参照对象：
-- **openKylin 安装器**（Qt/QML）：8 阶段向导，安全护栏识别系统盘/介质盘，wipe/custom 分区模式
-- **Debian Installer**（d-i）：preseed 驱动 + hw-detect + tasksel + debootstrap；作为无 GUI 模式的对照参考
-
-### 1.2 目标
-
-| 项目 | 目标 |
-|------|------|
-| 参考实现 | 完全独立实现，不复制任何受版权保护代码 |
-| 界面框架 | tkinter（Python 内置，无需额外依赖） |
-| 核心层 | Python dataclass + subprocess，可 CLI / GUI 双路径 |
-| 安全护栏 | 拦截系统盘（`/`、`/boot`、`/boot/efi`、`/sysroot`）与 Ventoy 介质 |
-| 测试 | 无头自测通过（headless 环境） |
+> **当前版本**：v0.9.0（集成测试里程碑）
+> **维护者**：YuchenOS Installer Team
+> **更新日期**：2026-12-01
 
 ---
 
-## 二、安装流程总览（8 阶段状态机）
+## 一、项目定位
 
+参照 openKylin YuchenOS 图形安装器，实现完整 10 阶段状态机：
 ```
-WELCOME → LANGUAGE → KEYMAP → DISK → MIRROR → USER → INSTALL → DONE
-   │         │         │      │       │        │        │        │
-   └─介绍    └─选择     └─键盘  └─选盘   └─镜像源  └─用户名  └─确认并  └─提示重启
-                                              安装界面                    复制+装引导器
+WELCOME → LANGUAGE → KEYMAP → DISK → MIRROR → USER → ADVANCED
+        → PERIPHERAL → INSTALL → DONE
 ```
 
-对应 openKylin 的安装流程顺序：
-1. 语言选择（多语言支持）
-2. 键盘布局
-3. 磁盘分区与安全校验
-4. 软件源 / 安装介质
-5. 用户账户创建
-6. 确认并开始安装（命令预览）
-7. 安装进度与完成提示
+核心能力：GPT/EFI 分区、ext4/btrfs、auto-swap 按真实容量缩放、home 分离、
+wipe/hbsplit/custom 布局、复制安装（mkfs+rsync+grub-install+chroot）。
+
+**重要纪律**：**所有 core 模块零依赖**（纯 Python 标准库 os/re/struct/fnmatch/json/argparse/dataclasses/shutil），
+安装介质常年缺 pyusb/debugfs/genisoimage 等包，禁止 import 非标准库或调外部工具。
 
 ---
 
-## 三、核心组件详解
-
-### 3.1 hardware.py — 硬件探测与安全护栏
-
-**数据来源**：`lsblk -J -b -n -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINT,MODEL`
-
-**数据结构**：
-```python
-@dataclass
-class Disk:
-    name: str            # sda, nvme0n1, ...
-    size_bytes: int
-    partitions: list[Partition]
-    is_system_disk: bool = False
-    is_media_disk: bool = False
-    guardrail: str = ""
-
-@dataclass
-class Partition:
-    name: str
-    fs_type: Optional[str]
-    mountpoint: Optional[str]
-    size_bytes: int
-```
-
-**安全护栏逻辑**（关键修改点）：
-```python
-SYS_MOUNTS = {"/", "/boot", "/boot/efi", "/sysroot"}
-
-def detect() -> list[Disk]:
-    # 遍历 lsblk 结果，对每个整盘检查其分区挂载点
-    for d in disks:
-        mounts = {p.mountpoint for p in d.partitions if p.mountpoint}
-        if mounts & SYS_MOUNTS:
-            d.is_system_disk = True
-            d.guardrail = f"系统盘（挂载了 {', '.join(mounts & SYS_MOUNTS)}），禁止写入"
-        elif _is_ventoy(d):
-            d.is_media_disk = True
-            d.guardrail = "安装介质（Ventoy），禁止写入"
-```
-
-**Bug 修复记录**：
-- `startswith("/")` 恒真 → 改为集合精确匹配 `mp in SYS_MOUNTS`
-- 列名 `ROTATION,REMOVE` 在某些 Linux 发行版不存在 → 改用兼容列组合
-
-### 3.2 partitioning.py — 分区计划生成
-
-**算法**：基于 `parted` 命令行，生成 GPT 布局。
-
-```python
-def make_plan(disk_name: str, all_disks: list[Disk], layout="wipe", 
-              efi=True, dry_run=True) -> PartitionPlan:
-    """
-    wipe 布局: mklabel gpt → EFI(512M fat32) → root(ext4 剩余)
-    custom 布局: 列出已有分区，等待用户手动规划
-    """
-    cmds = []
-    if layout == "wipe":
-        cmds.extend([
-            f"/dev/{disk_name}: mklabel gpt",
-            f"/dev/{disk_name}: mkpart EFI System efi 1 512M",
-            f"/dev/{disk_name}: mkpart root 513M 100%",
-        ])
-    return PartitionPlan(disk=disk_name, layout=layout, cmds=cmds, dry_run=dry_run)
-```
-
-**护栏**：调用前调用 `_guard()` 再次校验目标盘可用。
-
-### 3.3 install.py — 复制安装 + 引导器配置
-
-**四段式命令序列**：
-
-| 阶段 | 命令示例 | 说明 |
-|------|----------|------|
-| mkfs | `mkfs.vfat -F 32 /dev/sda1` | 格式化 EFI |
-| copy | `rsync -aHAX --exclude=proc/sys/dev/run /source/ /mnt/root/` | 复制 rootfs |
-| grub | `grub-install --bootloader-id=yuchenos --efi-directory=/mnt/efi` | UEFI |
-| config | `chroot /mnt useradd -m -s /bin/bash yuchen` | 用户+默认 target |
-
-**关键点**：
-- 始终先 dry-run 预览，`allow_write=True` 才真正执行
-- 引导器支持 UEFI/BIOS 自动分支判断
-- 设置 `systemctl set-default graphical.target` 确保启动进桌面
-
-### 3.4 wizard.py — 8 阶段状态机
-
-```python
-STAGES = ["WELCOME", "LANGUAGE", "KEYMAP", "DISK", "MIRROR", "USER", "INSTALL", "DONE"]
-
-@dataclass
-class Wizard:
-    stage: str = "WELCOME"
-    lang: str = "zh_CN.UTF-8"
-    keymap: str = "us"
-    target_disk: str = ""
-    disk_layout: str = "wipe"
-    use_efi: bool = True
-    boot_mode: str = "uefi"
-    source_rootfs: str = ""
-    first_user: str = "yuchen"
-    allow_write: bool = False
-    
-    def next(self) -> str: ...
-    def back(self) -> str: ...
-    def validate(self) -> bool: ...
-    def install(self) -> bool: ...
-    def summary(self) -> dict: ...
-```
-
-**校验逻辑**：
-- DISK 页：目标盘必须非空且未被护栏拦截
-- INSTALL 页：`source_rootfs` 必须指定
-
----
-
-## 四、GUI 实现细节（tkinter）
-
-### 4.1 结构
-
-```
-gui/main.py
-├── YuchenInstaller 类
-│   ├── _build_shell(): 顶部进度条 + 标题 + 底部按钮
-│   ├── _refresh(): 重加载磁盘列表
-│   ├── _render(): 根据当前 stage 渲染对应页面
-│   │   ├── _page_welcome()
-│   │   ├── _page_language()
-│   │   ├── _page_keymap()
-│   │   ├── _page_disk()     ← 含分区表动态填充
-│   │   ├── _page_mirror()
-│   │   ├── _page_user()
-│   │   ├── _page_install()  ← DRY-RUN 命令预览
-│   │   └── _page_done()
-│   ├── _collect_form(): 回收各页表单变量到 wizard
-│   ├── _next() / _back(): 导航
-│   └── _start_install(): 触发安装流程
-└── main(): CLI 入口
-```
-
-### 4.2 Bug 修复记录
-
-| Bug | 现象 | 修复 |
-|-----|------|------|
-| `self.after` | AttributeError: 'YuchenInstaller' has no attribute 'after' | 改为 `self.root.after(0, self._fill_parts)` |
-| `textwraplength` | TclError: unknown option '-textwraplength' | 改为 `wraplength` |
-| `cmd_box` 销毁后访问 | TclError: bad window path name | 加 `winfo_exists()` 保护 |
-| `_fill_parts` 延迟回调窗口失效 | TclError: bad window path name | 加 try/except TclError 兜底 |
-
-### 4.3 运行方式
-
-```bash
-# 仅预览（默认 dry-run）
-python3 gui/main.py
-
-# 真机写盘（危险！需目标机）
-python3 gui/main.py --allow-write
-```
-
----
-
-## 五、与参照对象的对比分析
-
-### 5.1 vs openKylin 安装器
-
-| 特性 | openKylin | YuchenOS（本实现） |
-|------|-----------|-------------------|
-| UI 框架 | Qt/QML | tkinter（Python 内置） |
-| 阶段数 | 8 阶段 | 8 阶段（对齐） |
-| 分区方案 | parted + udisks2 | parted 直调 |
-| 复制方案 | rsync | rsync |
-| 引导器 | grub2 | grub2（UEFI/BIOS 分支） |
-| 安全护栏 | 有 | 有（识别系统盘/介质盘） |
-| dry-run | 无此概念 | 全程 dry-run 模式（可切换） |
-
-### 5.2 vs Debian Installer
-
-| 特性 | Debian d-i | YuchenOS |
-|------|------------|----------|
-| 交互模式 | 文本向导 + GTK/Qt 可选 | tkinter GUI + CLI |
-| 驱动方式 | preseed 配置文件 | GUI 实时采集 |
-| 包管理 | tasksel + apt | 直接 rsync rootfs |
-| 分区 | partman（复杂脚本） | parted 直调 |
-| 适用场景 | 服务器自动化部署 | 单机图形化安装 |
-
-**核心差异**：d-i 是为服务器批量定制设计的（preseed），而我们的目标是单机图形友好安装体验，更接近 openKylin 的设计哲学。
-
----
-
-## 六、YuchenOS 安装全链路图
+## 二、整体架构
 
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
@@ -249,10 +36,7 @@ python3 gui/main.py --allow-write
 │         ↓                                                           │
 │  启动 yuchenos-installer GUI                                       │
 │         ↓                                                           │
-│  [8 阶段向导]                                                       │
-│  1. 欢迎 → 2. 语言 → 3. 键盘 → 4. 磁盘 → 5. 镜像 → 6. 用户          │
-│                                            ↓                       │
-│                                      7. 安装                                                       │
+│  [10 阶段向导]                                                      │
 │         ↓                                                           │
 │  ┌────────────────────────────────────────────────────────┐        │
 │  │ 分区计划: parted wipe sda → EFI(512M) + root(ext4)       │        │
@@ -269,122 +53,125 @@ python3 gui/main.py --allow-write
 
 ---
 
-## 七、测试结果
+## 三、核心模块详解
 
-### 7.1 无头自测（`tests/test_headless.py`）
+### 3.1 安装器本体
 
-```
-[1] 探测到 3 块整盘: sda(465G), sdb(117G, 介质), nvme0n1(477G, 系统)
-[2] ✓ 系统盘护栏正确拦截
-[3] ✓ 分区计划生成 3 个动作（dry-run）
-[4] ✓ 向导推进到 INSTALL（共 8 阶段）
-[5] ✓ install() → 成功; 阶段=DONE
+| 模块 | 职责 | CLI 入口 |
+|------|------|---------|
+| `core/wizard.py` | 10 阶段状态机（含 PERIPHERAL 新阶段） | `installer.py` 内驱动 |
+| `core/hardware.py` | 磁盘探测 + VFS 三层护栏（系统盘/Ventoy/活动挂载/fd持有） | `--disk <name>` |
+| `core/partitioning.py` | 分区计划生成（parted GPT + wipe/hbsplit/custom） | 内嵌于 wizard |
+| `core/install.py` | 复制安装 + LSM preflight 安全降级检查 | 内嵌于 wizard |
+| `gui/main.py` | Tkinter GUI（渲染 10 阶段页面） | `python3 gui/main.py` |
+| `real_install.py` | 真写执行器（预检 + 双确认 + 默认 dry-run） | `--allow-write` |
 
-=== 全部无头测试通过 ===
-```
+**关键设计决策**：
+- `execute()` 里护栏复检必须区分 preview/write —— 否则在 live ISO 环境下预览命令生成不出
+- VFS 三层是 `is_in_use` 的完整证据（路径引用层 + 打开实例层 + 挂载点层）
 
-### 7.2 GUI 全路径 smoke test
+### 3.2 诊断工具集（全部零依赖）
 
-```
-渲染 WELCOME    OK
-渲染 LANGUAGE   OK
-渲染 KEYMAP     OK
-渲染 DISK       OK
-渲染 MIRROR     OK
-渲染 USER       OK
-渲染 INSTALL    OK
-渲染 DONE       OK
-install → DONE, errors = []
-分区 plan.log = 5 行
-安装 ip.actions = 11 条
-=== GUI 完整安装路径 ✓ ===
-```
+| 模块 | 回答什么问题 | 健康度 |
+|------|-------------|--------|
+| `core/bootdiag.py` | 「回滚到哪个阶段失败？属于哪类失败？」 | HEALTHY / DEGRADED / BROKEN / UNHEALTHY / UNKNOWN |
+| `core/payloadcheck.py` | 「ISO 载荷是否被截断？落在空闲区还是已分配数据？」 | HEALTHY / BENIGN_TRUNCATION / FATAL_TRUNCATION |
+| `core/irqdiag.py` | 「中断系统是否饱和？」（两次快照 delta） | HEALTHY / DEGRADED / BROKEN / UNKNOWN |
+| `core/peripheral.py` | 「外设协议内核认不认得？风险几级？」 | ok / low / medium / high |
+| `core/modaliascheck.py` | 「认得之后驱动能否被 udev 自动加载？」 | OK / BUILTIN_OK / MODULE_MISSING / BLACKLISTED / NO_ALIAS_MATCH |
+| `core/lsmcheck.py` | 「lsm= 参数配置是否正确？有无 permissive=1 陷阱？」 | 返回报告不下 verdict |
+| `core/colddata.py` | 「哪些冷文件可以归档观察？」（agedu 风格） | 只读建议不阻断 |
+| `core/qemugdb.py` | 「内核 panic 时崩溃点在哪条指令？」 | CAPTURED / NO_SYMBOLS / NO_DATA |
+| `core/shirudo.py` | 「Shirudo eBPF 平台是否就绪？」（形态 A 检查器） | NOT_SHIPPED / NO_TPM / NO_PATCHED_KERNEL / PARTIAL / READY |
 
-### 7.3 CLI 验证（`installer.py --json`）
+**反误判纪律**（全量模块共享）：
+- OOM_KILL vs 服务层 "Memory cgroup limit reached" —— 后者不触发内核 OOM 规则
+- FORK_FAIL vs oom-kill:constraint= —— 区分软告警
+- blacklist 只拦 alias 触发的自动加载，直接 modprobe 不受影响
+- ext4 魔数不符直接返回 None（不解析随机字节当 ext4）
 
-```json
-{
-  "ok": true,
-  "target_disk": "sda",
-  "partition_log": ["..."],
-  "install_report": {
-    "ok": true,
-    "boot_mode": "uefi",
-    "target_root": "/dev/sda2",
-    "target_efi": "/dev/sda1",
-    "first_user": "yuchen",
-    "next": "重启后将从目标磁盘引导 YuchenOS"
-  }
-}
-```
+### 3.3 安装介质上的自检流程
 
----
+```bash
+# 单模块自测（合成输入，不依赖硬件）
+python3 tests/test_<module>.py
 
-## 八、已知局限与后续改进方向
+# 全链路 headless（模拟完整安装流程）
+python3 tests/test_headless.py
 
-### 8.1 当前局限
-
-| 局限 | 影响 | 建议 |
-|------|------|------|
-| 仅支持 wipe/custom 两种分区模式 | 不支持 resize/shrink | 下一步集成 gparted-lib |
-| 未实现图形化分区编辑器 | 高级用户受限 | 引入 parted 前端或 udisks2 DBus |
-| 无网络镜像下载功能 | 只能本地 rootfs | 增加 wget/curl 下载模块 |
-| 无加密盘支持（LUKS） | 敏感数据场景受限 | 加入 cryptsetup 流程 |
-| 单用户创建 | 无管理员组配置 | 参照开放用户角色模型 |
-
-### 8.2 与真实安装环境的对接
-
-要让本安装器在 YuchenOS 7.4.0 live 环境中工作，需要：
-
-1. **安装器包装为桌面应用**：在 `usr/share/applications/yuchen-installer.desktop` 注册
-2. **rootfs 路径预填**：检测 `/yuchen/rootfs.img` 挂载位置并填入 MIRROR 页
-3. **Polkit 授权**：分区/写入操作需管理员认证
-4. **安装后清理**：卸载临时挂载点、清理 chroot
-
-### 8.3 迁移到 production 的路径
-
-```
-当前阶段 (prototype) → QA 集成测试 → 打包为 .deb → 嵌入 ISO
-       ↓
-   ci/workflows/yuchenos-iso-regress.yml (已有)
-       ↓
-   每次提交自动验证安装器 CLI 完整性
+# ISO 回归（静态为主；需要真实 ISO 时才跑 QEMU）
+bash scripts/regress_iso.sh <iso-path> [--no-qemu]
 ```
 
 ---
 
-## 九、文件清单
+## 四、CI 与验证
 
-```
-yuchenos-installer/
-├── core/
-│   ├── __init__.py
-│   ├── hardware.py      # 硬件探测 + 安全护栏
-│   ├── partitioning.py  # 分区计划生成
-│   ├── install.py       # 复制 + 引导器 + 系统配置
-│   └── wizard.py        # 8 阶段状态机
-├── gui/
-│   └── main.py          # tkinter GUI 实现
-├── tests/
-│   └── test_headless.py # 无头自测套件
-├── installer.py         # CLI 入口
-└── docs/
-    └── ARCHITECTURE.md  # 本文档
+### 4.1 GitHub Actions 工作流
+
+- 文件：`.github/workflows/yuchenos-iso-regress.yml`
+- 触发：push 命中 `scripts/** core/** gui/** tests/** .github/workflows/**`
+- 模式：
+  - **自检模式**（无 `iso_url`）：现场生成 selftest ISO，跑 18 项合成自测 + 静态校验
+  - **真实模式**（有 `iso_url`）：下载 ISO + SHA256 校验 + regress_iso.sh + QEMU 实测引导
+- Job Summary：汇总健康度 + 失败分类 + 调度分析 + 串口日志尾部
+
+### 4.2 自检步矩阵（18/18 全覆盖）
+
+| Step ID | 测试文件 | 覆盖模块 |
+|---------|---------|---------|
+| st_headless | test_headless.py | wizard/hardware/partitioning/install |
+| st_peripheral | test_peripheral.py | peripheral/peripheral_db |
+| st_bootdiag | test_bootdiag.py | bootdiag |
+| st_traceanalyze | test_traceanalyze.py | traceanalyze |
+| st_libcabi | test_libcabi.py | libcabi |
+| st_wayland | test_wayland.py | wayland |
+| st_preflight | test_install_preflight.py | install preflight |
+| st_perfanalyze | test_perfanalyze.py | perfanalyze |
+| st_timingdiag | test_timingdiag.py | timingdiag |
+| st_shirudo | test_shirudo.py | shirudo |
+| **st_packcheck** | test_iso_packcheck.py | iso_packcheck |
+| st_colddata | test_colddata.py | colddata |
+| st_irqdiag | test_irqdiag.py | irqdiag |
+| st_lsmcheck | test_lsmcheck.py | lsmcheck |
+| st_modalias | test_modaliascheck.py | modaliascheck |
+| st_payloadcheck | test_payloadcheck.py | payloadcheck |
+| st_qemugdb | test_qemugdb.py | qemugdb |
+| st_vfs_guard | test_vfs_guard.py | hardware VFS guard |
+
+### 4.3 推送约束（MEMORY 约定 #5）
+
+推 `.github/workflows/` 用 SSH（本机 systemd-ssh-proxy 权限异常）：
+```bash
+GIT_SSH_COMMAND="ssh -F /dev/null -o StrictHostKeyChecking=accept-new \
+  -o IdentitiesOnly=yes -i ~/.ssh/id_ed25519 -o ConnectTimeout=20" \
+  git push origin main
 ```
 
 ---
 
-## 十、参考资料
+## 五、踩坑历史（教训沉淀）
 
-| 来源 | 用途 |
-|------|------|
-| openKylin 安装器（Qt/QML） | 界面流程与护栏设计参考 |
-| Debian Installer 20210731 | preseed 机制、tasksel、hw-detect 思路 |
-| live-boot 手册 | `root=live:` 参数、initramfs 协议 |
-| parted 命令行 | 分区操作底层实现 |
-| rsync + chroot | 系统复制标准模式 |
-| grub-install/grub-mkconfig | 引导器配置 |
+| 现象 | 根因 | 修复 commit |
+|------|------|------------|
+| payloadcheck 初版 ext4 字段偏移全错 | s_blocks_count 写到 offset 0 而非 @4；魔数写成 0x53EF 而非 0xEF53 | 靠造真实 16MiB ext4 + 砍到 8MiB 实测核对 |
+| qemugdb 连不上 gdbstub | QEMU `-s` = `-gdb tcp::1234`（两个冒号），初版误写三冒号 | `core/qemugdb.py` docstring 已注明 |
+| hardware.py regex 把 /dev/urandom 当整盘 | fallback 到原始 dev_name，没区分字符/块设备 | 修为：只统计 sd*/hd*/nvme*/md*/dm-*/loop*/sr* 族 |
+| GH Actions `inputs.*` 在 push 时为 null 但 `null != ''` 为 True | 表达式求值陷阱 | 拿 inputs 分支判断必须叠 `github.event_name=='workflow_dispatch'` |
+| systemd 彩色输出裸 grep 匹配不到 | ANSI 序列插断字符串 | 先做 ANSI 归一化 |
+| CI continue-on-error 下 conclusion=success 掩盖真实失败 | `conclusion` 字段语义陷阱 | 用 `steps.x.outcome` 判断 |
+| checkout `path: repo` 后脚本路径错位 | 代码落在 workspace/repo/ 子目录 | 所有跑仓库内脚本的 step 加 `working-directory: repo` |
 
 ---
 
-*文档版本：v1.0 · 生成时间：2026-11-29 · 作者：YuchenOS Installer Team*
+## 六、未来方向
+
+- [ ] 真实 YuchenOS ISO 产物出来后跑「真实模式」回归（含 QEMU 实测引导）
+- [ ] 安装器 GUI 真机冒烟（目前只做 headless，未走过键盘导航）
+- [ ] aarch64/L4T 变体：在 `STAGE_RULES["l4t"]` 基础上补实测标记
+- [ ] LUKS 加密盘支持（当前局限之一）
+- [ ] 网络镜像下载功能（当前局限之二）
+
+---
+
+*文档版本：v2.0 · 更新日期：2026-12-01*
