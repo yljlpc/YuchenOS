@@ -292,6 +292,62 @@ jobs:
           set -o pipefail
           python3 tests/test_iso_packcheck.py 2>&1 | tee /tmp/st_packcheck.log
 
+      - name: "Self-test: rootfs cold-data probe (agedu style)"
+        id: st_colddata
+        continue-on-error: true
+        working-directory: repo
+        run: |
+          set -o pipefail
+          python3 tests/test_colddata.py 2>&1 | tee /tmp/st_colddata.log
+
+      - name: "Self-test: interrupt system diagnoser"
+        id: st_irqdiag
+        continue-on-error: true
+        working-directory: repo
+        run: |
+          set -o pipefail
+          python3 tests/test_irqdiag.py 2>&1 | tee /tmp/st_irqdiag.log
+
+      - name: "Self-test: LSM security config checker"
+        id: st_lsmcheck
+        continue-on-error: true
+        working-directory: repo
+        run: |
+          set -o pipefail
+          python3 tests/test_lsmcheck.py 2>&1 | tee /tmp/st_lsmcheck.log
+
+      - name: "Self-test: driver autoload chain (modalias)"
+        id: st_modalias
+        continue-on-error: true
+        working-directory: repo
+        run: |
+          set -o pipefail
+          python3 tests/test_modaliascheck.py 2>&1 | tee /tmp/st_modalias.log
+
+      - name: "Self-test: ISO payload truncation validator"
+        id: st_payloadcheck
+        continue-on-error: true
+        working-directory: repo
+        run: |
+          set -o pipefail
+          python3 tests/test_payloadcheck.py 2>&1 | tee /tmp/st_payloadcheck.log
+
+      - name: "Self-test: QEMU+GDB early-stop stack capture"
+        id: st_qemugdb
+        continue-on-error: true
+        working-directory: repo
+        run: |
+          set -o pipefail
+          python3 tests/test_qemugdb.py 2>&1 | tee /tmp/st_qemugdb.log
+
+      - name: "Self-test: VFS three-layer is_in_use guard"
+        id: st_vfs_guard
+        continue-on-error: true
+        working-directory: repo
+        run: |
+          set -o pipefail
+          python3 tests/test_vfs_guard.py 2>&1 | tee /tmp/st_vfs_guard.log
+
       - name: "Self-test: verdict"
         if: always()
         run: |
@@ -306,6 +362,13 @@ jobs:
           echo "timing subsystem   : ${{ steps.st_timingdiag.outcome }}"
           echo "shirudo readiness  : ${{ steps.st_shirudo.outcome }}"
           echo "iso pack precheck  : ${{ steps.st_packcheck.outcome }}"
+          echo "cold-data probe    : ${{ steps.st_colddata.outcome }}"
+          echo "irq diagnoser      : ${{ steps.st_irqdiag.outcome }}"
+          echo "lsm checker        : ${{ steps.st_lsmcheck.outcome }}"
+          echo "modalias chain     : ${{ steps.st_modalias.outcome }}"
+          echo "payload truncation : ${{ steps.st_payloadcheck.outcome }}"
+          echo "qemugdb capture    : ${{ steps.st_qemugdb.outcome }}"
+          echo "vfs is_in_use      : ${{ steps.st_vfs_guard.outcome }}"
           if [ "${{ steps.st_headless.outcome }}" != "success" ] || \
              [ "${{ steps.st_peripheral.outcome }}" != "success" ] || \
              [ "${{ steps.st_bootdiag.outcome }}" != "success" ] || \
@@ -316,7 +379,14 @@ jobs:
              [ "${{ steps.st_perfanalyze.outcome }}" != "success" ] || \
              [ "${{ steps.st_timingdiag.outcome }}" != "success" ] || \
              [ "${{ steps.st_shirudo.outcome }}" != "success" ] || \
-             [ "${{ steps.st_packcheck.outcome }}" != "success" ]; then
+             [ "${{ steps.st_packcheck.outcome }}" != "success" ] || \
+             [ "${{ steps.st_colddata.outcome }}" != "success" ] || \
+             [ "${{ steps.st_irqdiag.outcome }}" != "success" ] || \
+             [ "${{ steps.st_lsmcheck.outcome }}" != "success" ] || \
+             [ "${{ steps.st_modalias.outcome }}" != "success" ] || \
+             [ "${{ steps.st_payloadcheck.outcome }}" != "success" ] || \
+             [ "${{ steps.st_qemugdb.outcome }}" != "success" ] || \
+             [ "${{ steps.st_vfs_guard.outcome }}" != "success" ]; then
             echo "::error::安装器自测未通过 —— 见上方 step 输出"
             exit 1
           fi
