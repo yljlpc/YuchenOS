@@ -118,6 +118,41 @@ def test_usb_modalias_and_shell():
     print("[7] ✓ USB MODALIAS 构造 + --shell 契约 + 真文件 parse")
 
 
+def test_pci_modalias():
+    # 基本：vendor + device，未知子系统字段填 *
+    m = M.pci_modalias("10de", "1b06")
+    assert m == "pci:v10DEDd1B06sv0000sd0000", f"PCI 构造错误：{m}"
+    # 带子系统 ID
+    m2 = M.pci_modalias("8086", "590b", svid="8086")
+    assert m2 == "pci:v8086Dd590Bsv8086sd0000", f"PCI 子系统构造错误：{m2}"
+    # 大小写约定：device 段用大写 D（区别于 USB 小写 d=bcDevice）
+    assert m.startswith("pci:v10DEDd1B06")
+    print("[8] ✓ PCI MODALIAS 构造（含子系统 + 大小写约定）")
+
+
+def test_platform_modalias():
+    # platform 设备：MODALIAS = 驱动声明的设备名
+    m = M.platform_modalias("sdhci-msm")
+    assert m == "platform:sdhci-msm", f"platform 构造错误：{m}"
+    # 带 data 段
+    m2 = M.platform_modalias("imx6q-fsl-guspi", data="2190000.ecspi")
+    assert m2 == "platform:imx6q-fsl-guspi:2190000.ecspi", f"platform+data 错误：{m2}"
+    # 空 name → 全通配（平台没有 vid/did 可兜底，空就全 *）
+    assert M.platform_modalias("") == "platform:*"
+    print("[9] ✓ platform MODALIAS 构造（含 data 段 + 空兜底）")
+
+
+def test_pci_alias_match():
+    # 合成 PCI alias 库：depmod 对 NVIDIA GPU 会生成 4 字段 alias
+    PCI_AM = M.AliasMatch("pci:v10DEDd1B06sv*sd*", "nvidia")
+    dev = M.pci_modalias("10de", "1b06")
+    r = M.check(dev, alias_db=[PCI_AM], blacklisted=[],
+                udev_has_kmod_rule=True, mod_file_exists=lambda m: m == "nvidia")
+    assert r.verdict == "OK", f"PCI alias 命中应 OK，实际 {r.verdict}"
+    assert "nvidia" in r.available_modules, f"{r.available_modules}"
+    print("[10] ✓ PCI MODALIAS 与 alias 通配命中（nvidia）")
+
+
 if __name__ == "__main__":
     test_ok()
     test_module_missing()
@@ -126,4 +161,7 @@ if __name__ == "__main__":
     test_builtin_ok()
     test_udev_gap_extra()
     test_usb_modalias_and_shell()
+    test_pci_modalias()
+    test_platform_modalias()
+    test_pci_alias_match()
     print("\n=== 驱动自动加载链路检查器全部自测通过 ✓ ===")

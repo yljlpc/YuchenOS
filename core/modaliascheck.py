@@ -302,6 +302,44 @@ def usb_modalias(vid: str, pid: str,
             f"ic{g(ic)}isc{g(isc)}ip{g(ip)}in{g(inum)}")
 
 
+def pci_modalias(vid: str, did: str,
+                 svid: str = "", sdid: str = "",
+                 class_code: str = "", sub_class: str = "",
+                 interface: str = "", revision: str = "") -> str:
+    """按内核 PCI MODALIAS 格式拼出可匹配的 pattern。
+
+    内核驱动用 MODULE_DEVICE_TABLE(pci, ...) 声明
+    `pci:v<VENDOR> d<DEVICE> sv<SUBVENDOR> sd<SUBDEVICE> c<CLASS>s<SUBCLASS>f<INTERFACE>r<REVISION>`。
+    modules.alias 里 depmod 会为不同匹配粒度生成多条 alias（如
+    `pci:v10DEd1234*` 与 `pci:v10DEd1234sv*sd*...`），因此这里的构造
+    采用 4 字段简化形式（只保留 vid/did + 厂商可选的 svid/sdid），
+    未知字段填 `*`，与 modules.alias 中未指定字段输出 `*` 的约定一致。
+
+    参数全为十六进制字符串（不带 0x 前缀）。例如：
+        pci_modalias("10de", "1b06")           -> "pci:v10DEDd1B06*"
+        pci_modalias("8086", "590b", svid="8086") -> "pci:v8086Dd590Bsv8086*"
+    注意：PCI 字段按内核约定用小写 d 表示 device（区别于 USB 的大写 d=bcDevice），
+    匹配时 fnmatch 区分大小写，务必保持与 modules.alias 里的写法一致。
+    """
+    def g(v: str, default: str = "*") -> str:
+        return v.upper() if v and v != "*" else default
+    return (f"pci:v{g(vid, '0000')}Dd{g(did, '0000')}"
+            f"sv{g(svid, '0000')}sd{g(sdid, '0000')}")
+
+
+def platform_modalias(name: str, data: str = "") -> str:
+    """按内核 platform MODALIAS 格式拼出可匹配的 pattern。
+
+    platform 设备的 MODALIAS 就是驱动声明的设备名（MODULE_DEVICE_TABLE(platform,
+    里 .compatible = 的字符串），例如 `sdhci-msm` / `imx6q-fsl-guspi`。
+    构造很简单：`platform:<name>`（可选 `platform:<name>:<data>` 带数据）。
+    未知/未指定时 name 必须显式给（platform 设备没有 vid/did 可兜底）。
+    """
+    if not name:
+        return "platform:*"
+    return f"platform:{name}" + (f":{data}" if data else "")
+
+
 # ---------------------------------------------------------------------------
 # CLI / 报告
 # ---------------------------------------------------------------------------
@@ -353,6 +391,12 @@ def main(argv: Optional[List[str]] = None) -> int:
                    help="/lib/modules/$(uname -r) 根目录")
     ap.add_argument("--vid", default="", help="USB VID（十六进制，构造 USB MODALIAS 用）")
     ap.add_argument("--pid", default="", help="USB PID")
+    ap.add_argument("--pci-vid", default="", help="PCI 厂商 ID（十六进制，构造 PCI MODALIAS 用）")
+    ap.add_argument("--pci-did", default="", help="PCI 设备 ID（十六进制）")
+    ap.add_argument("--pci-svid", default="", help="PCI 子系统厂商 ID（可选）")
+    ap.add_argument("--pci-sdid", default="", help="PCI 子系统设备 ID（可选）")
+    ap.add_argument("--platform", default="", help="platform 设备名（构造 platform MODALIAS 用，如 sdhci-msm）")
+    ap.add_argument("--platform-data", default="", help="platform MODALIAS 的数据段（可选）")
     ap.add_argument("--udev-rules", default="/usr/lib/udev/rules.d",
                     help="udev rules.d 目录（合成测试可指向别处）")
     ap.add_argument("--shell", action="store_true", help="输出 KEY=VALUE 契约")
@@ -361,9 +405,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     modalias = args.modalias
     if not modalias and (args.vid or args.pid):
         modalias = usb_modalias(args.vid, args.pid)
+    if not modalias and (args.pci_vid or args.pci_did):
+        modalias = pci_modalias(args.pci_vid, args.pci_did,
+                                svid=args.pci_svid, sdid=args.pci_sdid)
+    if not modalias and args.platform:
+        modalias = platform_modalias(args.platform, args.platform_data)
     if not modalias:
-        print("用法：提供 MODALIAS，或用 --vid/--pid 构造 USB MODALIAS",
-              file=sys.stderr)
+        print("用法：提供 MODALIAS，或用 --vid/--pid（USB）、--pci-vid/--pci-did（PCI）、"
+              "--platform（platform）构造", file=sys.stderr)
         return 2
 
     rep = check(modalias, moddir=args.moddir, udev_rules_dir=args.udev_rules)
