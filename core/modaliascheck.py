@@ -39,7 +39,7 @@ import fnmatch
 import os
 import sys
 from dataclasses import dataclass, field, asdict
-from typing import List, Optional
+from typing import Callable, List, Optional
 
 
 # ---------------------------------------------------------------------------
@@ -205,7 +205,7 @@ def check(modalias: str,
           blacklisted: Optional[List[str]] = None,
           udev_has_kmod_rule: Optional[bool] = None,
           udev_rules_dir: str = "/usr/lib/udev/rules.d",
-          mod_file_exists=None) -> LinkReport:
+          mod_file_exists: Optional[Callable[[str], bool]] = None) -> LinkReport:
     """沿 MODALIAS 链路逐段判定驱动能否被 udev 自动加载。
 
     mod_file_exists : 可选 callable(module)->bool，注入「该模块 .ko 是否存在」

@@ -72,8 +72,10 @@ INSTALL_HINTS = {
 }
 
 
-def _e(vid_pid, vendor, product, projects, packages, capabilities,
-       note="", generic_id=False, broken=False, unsafe=False) -> PeripheralEntry:
+def _e(vid_pid: str, vendor: str, product: str, projects: tuple, packages: tuple,
+       capabilities: tuple,
+       note: str = "", generic_id: bool = False, broken: bool = False,
+       unsafe: bool = False) -> PeripheralEntry:
     """构造一条记录（下划线式参数，保持表格可读）。"""
     return PeripheralEntry(
         vid_pid=vid_pid.lower(),
