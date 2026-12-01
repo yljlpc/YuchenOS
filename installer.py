@@ -21,7 +21,7 @@ import json
 import os
 import sys
 
-from core import hardware, wizard, peripheral, modaliascheck, colddata, irqdiag, shirudo
+from core import hardware, wizard, peripheral, modaliascheck, colddata, irqdiag, shirudo, iso_packcheck
 
 
 def main() -> int:
@@ -57,6 +57,12 @@ def main() -> int:
                     help="只做 Shirudo 就绪度体检（TPM/eBPF/工具/initrd guard，零依赖）后退出")
     ap.add_argument("--shirudo-rootfs", default="",
                     help="配合 --shirudo：要检查的 rootfs 目录（空=检查当前运行系统）")
+    ap.add_argument("--iso-packcheck", action="store_true",
+                    help="只做 ISO 打包侧预检（xorriso 前估算载荷声明大小 vs 介质容量）后退出")
+    ap.add_argument("--pack-tree", default="",
+                    help="配合 --iso-packcheck：ISO 目录树根目录（xorriso 的输入树）")
+    ap.add_argument("--pack-media", default="",
+                    help="配合 --iso-packcheck：介质容量，可传字节数或档位名（rc4_limit/iso4g/iso2g/boot8m）")
     args = ap.parse_args()
 
     # 外设兼容性体检（独立模式：只体检，不走安装流程）
@@ -148,6 +154,33 @@ def main() -> int:
         else:
             print(shirudo.format_report(rep))
         return 0
+
+    # ISO 打包侧预检（独立模式：xorriso 打 ISO 之前，先算载荷声明大小 vs 介质容量）
+    # 把 7.4.0-rc4「rootfs 声明长度超介质 88.3 MiB」的缺陷从 regress 事后校验
+    # 前移到打包前 —— 超了就提前 FAIL，别等打完发现会被截断。
+    if args.iso_packcheck:
+        if not args.pack_tree:
+            print("--iso-packcheck 需要 --pack-tree <ISO 目录树>", file=sys.stderr)
+            return 2
+        # 介质容量：档位名 → 字节；否则按字节解析
+        presets = iso_packcheck.MEDIA_PRESETS
+        media = args.pack_media
+        if media in presets:
+            media = presets[media]
+        else:
+            try:
+                media = int(media)
+            except (ValueError, TypeError):
+                print(f"--pack-media 需为档位名（{sorted(presets)}）或字节数",
+                      file=sys.stderr)
+                return 2
+        rep = iso_packcheck.check(args.pack_tree, media)
+        if args.json:
+            print(json.dumps(rep.to_dict(), ensure_ascii=False, indent=2))
+        else:
+            print(iso_packcheck.format_report(rep))
+        # 超容量 = 打包后会被截断 → 返回非 0（与 --peripherals 的 high 风险一致）
+        return 0 if rep.verdict == "OK" else (1 if rep.is_over else 2)
 
     w = wizard.Wizard(
         target_disk=args.disk, disk_layout=args.layout,

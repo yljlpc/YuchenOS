@@ -284,6 +284,14 @@ jobs:
           set -o pipefail
           python3 tests/test_shirudo.py 2>&1 | tee /tmp/st_shirudo.log
 
+      - name: "Self-test: ISO packaging precheck (pre-xorriso capacity)"
+        id: st_packcheck
+        continue-on-error: true
+        working-directory: repo
+        run: |
+          set -o pipefail
+          python3 tests/test_iso_packcheck.py 2>&1 | tee /tmp/st_packcheck.log
+
       - name: "Self-test: verdict"
         if: always()
         run: |
@@ -297,6 +305,7 @@ jobs:
           echo "cpu consumption    : ${{ steps.st_perfanalyze.outcome }}"
           echo "timing subsystem   : ${{ steps.st_timingdiag.outcome }}"
           echo "shirudo readiness  : ${{ steps.st_shirudo.outcome }}"
+          echo "iso pack precheck  : ${{ steps.st_packcheck.outcome }}"
           if [ "${{ steps.st_headless.outcome }}" != "success" ] || \
              [ "${{ steps.st_peripheral.outcome }}" != "success" ] || \
              [ "${{ steps.st_bootdiag.outcome }}" != "success" ] || \
@@ -306,7 +315,8 @@ jobs:
              [ "${{ steps.st_preflight.outcome }}" != "success" ] || \
              [ "${{ steps.st_perfanalyze.outcome }}" != "success" ] || \
              [ "${{ steps.st_timingdiag.outcome }}" != "success" ] || \
-             [ "${{ steps.st_shirudo.outcome }}" != "success" ]; then
+             [ "${{ steps.st_shirudo.outcome }}" != "success" ] || \
+             [ "${{ steps.st_packcheck.outcome }}" != "success" ]; then
             echo "::error::安装器自测未通过 —— 见上方 step 输出"
             exit 1
           fi

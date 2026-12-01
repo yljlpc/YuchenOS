@@ -146,7 +146,26 @@ ok "引导链文件就绪"
 
 # ---------- 5. 打 ISO ----------
 say "=== 5/5 打 ISO (El Torito 可引导) ==="
+# ---- 打包侧预检（#46：把 7.4.0-rc4 的截断缺陷前移到 xorriso 之前）----
+# 对目录树里每个载荷（ext4 取 superblock 逻辑尺寸，能抓稀疏文件）估总大小，
+# 与目标介质容量对照。PCK_MEDIA_MB 可覆盖介质档位；默认 1.5 GiB 档
+# （对齐 7.4.0-rc4 的 limit=3379200 扇区），自检 ISO 远小于它，不会误伤。
+# PCK_SKIP=1 可跳过（例如本地已知容量足够时）。
 mkdir -p "$OUT_DIR"
+if [[ "${PCK_SKIP:-0}" != "1" ]]; then
+  REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+  MEDIA_BYTES=$(( ${PCK_MEDIA_MB:-1500} * 1024 * 1024 ))
+  PCK_OUT="$(PYTHONPATH="$REPO_ROOT" python3 -m core.iso_packcheck "$TREE" --media "$MEDIA_BYTES" \
+            --shell 2>"$WORK/pck.err" || cat "$WORK/pck.err")"
+  PCK_VERDICT="$(printf '%s\n' "$PCK_OUT" | grep '^PCK_VERDICT=' | cut -d= -f2)"
+  PCK_EST="$(printf '%s\n' "$PCK_OUT" | grep '^PCK_EST_TOTAL=' | cut -d= -f2)"
+  PCK_MARGIN="$(printf '%s\n' "$PCK_OUT" | grep '^PCK_MARGIN=' | cut -d= -f2)"
+  say "=== 5a/5 打包侧预检 (core/iso_packcheck) ==="
+  if [[ "$PCK_VERDICT" == "OVER_CAPACITY" ]]; then
+    die "打包侧预检：载荷声明大小估算 ${PCK_EST} 超出介质 ${MEDIA_BYTES} 字节（余量 ${PCK_MARGIN}）—— 打包后会被截断，先减载或放大介质档位（PCK_MEDIA_MB）"
+  fi
+  ok "预检 ${PCK_VERDICT}: 估算 ${PCK_EST} / 介质 ${MEDIA_BYTES}（余量 ${PCK_MARGIN}）"
+fi
 rm -f "$ISO_PATH"
 xorriso -as mkisofs \
   -V "YUCHENOS-SELFTEST" \
