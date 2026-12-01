@@ -21,7 +21,7 @@ import json
 import os
 import sys
 
-from core import hardware, wizard, peripheral, modaliascheck, colddata, irqdiag
+from core import hardware, wizard, peripheral, modaliascheck, colddata, irqdiag, shirudo
 
 
 def main() -> int:
@@ -53,6 +53,10 @@ def main() -> int:
                     help="只做中断系统体检（/proc/interrupts 解析 + 健康度判定，零依赖）后退出")
     ap.add_argument("--irq-path", default="/proc/interrupts",
                     help="配合 --irq-diag：/proc/interrupts 路径（合成测试可指向别处）")
+    ap.add_argument("--shirudo", action="store_true",
+                    help="只做 Shirudo 就绪度体检（TPM/eBPF/工具/initrd guard，零依赖）后退出")
+    ap.add_argument("--shirudo-rootfs", default="",
+                    help="配合 --shirudo：要检查的 rootfs 目录（空=检查当前运行系统）")
     args = ap.parse_args()
 
     # 外设兼容性体检（独立模式：只体检，不走安装流程）
@@ -129,6 +133,20 @@ def main() -> int:
         else:
             print(irqdiag.format_report(rep))
         # 中断体检是"诊断建议"，不因 DEGRADED 而返回非 0 —— 它不阻断安装
+        return 0
+
+    # Shirudo 就绪度体检（独立模式：零依赖，如实告知"这台能否启用 + 缺哪条"）
+    # 纪律（评估文档）：不承诺"装完即受 shirudo 保护"，只把就绪度变成可判定项。
+    # 与 --cold-data / --irq-diag 同级 —— 体检本身成功即返回 0，不阻断安装。
+    if args.shirudo:
+        probe = shirudo.probe_real(rootfs=args.shirudo_rootfs or args.rootfs)
+        rep = shirudo.assess(probe)
+        if args.json:
+            out = rep.to_dict()
+            out["probe"] = probe.to_dict() if probe else None
+            print(json.dumps(out, ensure_ascii=False, indent=2))
+        else:
+            print(shirudo.format_report(rep))
         return 0
 
     w = wizard.Wizard(
