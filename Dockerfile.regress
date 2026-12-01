@@ -1,0 +1,47 @@
+# ============================================================================
+# Dockerfile.regress — YuchenOS ISO 回归测试镜像（Docker 通用方案）
+#
+# 用法：
+#   docker build -t yuchenos-regress -f Dockerfile.regress .
+#   docker run --rm --privileged --device=/dev/kvm \
+#     -v /path/to/iso:/iso:ro yuchenos-regress /iso/YuchenOS-7.4.0-rc4.iso
+#
+# 说明：
+#   - 系统级安装 QEMU + 固件（seabios/ipxe/vgabios）+ ISO 工具链
+#   - 无 KVM 时（宿主机未放行 /dev/kvm）可改用 scripts/qemu-userspace-install.sh
+#     用户态回退，或运行时去掉 --device=/dev/kvm（脚本自动 TCG）
+# ============================================================================
+FROM ubuntu:24.04
+
+# 避免交互式 apt
+ENV DEBIAN_FRONTEND=noninteractive
+
+# ISO 分析工具链 + QEMU + 固件
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        qemu-system-x86 \
+        qemu-system-data \
+        seabios \
+        ipxe-qemu \
+        vgabios \
+        ovmf \
+        xorriso \
+        e2fsprogs \
+        util-linux \
+        coreutils \
+        curl \
+        ca-certificates \
+        zstd \
+        p7zip-full \
+     && rm -rf /var/lib/apt/lists/*
+
+# 把三个脚本放入镜像（regress 主脚本 + KVM 节点 + 用户态安装）
+COPY scripts/regress_iso.sh /usr/local/bin/regress_iso.sh
+COPY scripts/kvm-node-setup.sh /usr/local/bin/kvm-node-setup.sh
+COPY scripts/qemu-userspace-install.sh /usr/local/bin/qemu-userspace-install.sh
+RUN chmod +x /usr/local/bin/regress_iso.sh /usr/local/bin/kvm-node-setup.sh /usr/local/bin/qemu-userspace-install.sh
+
+# 容器内默认 QEMU_BIN（系统包路径）
+ENV QEMU_BIN=/usr/bin/qemu-system-x86_64
+
+# 运行：默认跑第一个参数为 ISO 的回归
+ENTRYPOINT ["regress_iso.sh"]

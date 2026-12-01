@@ -1,0 +1,71 @@
+# ============================================================================
+# .gitlab-ci.yml — YuchenOS ISO 回归测试（GitLab CI）
+# 三层降级：系统包 → KVM 节点探测 → 用户态 QEMU 回退
+# 用法：Pipeline 变量 ISO_URL（必填）、ISO_SHA256（可选）
+# ============================================================================
+image: ubuntu:24.04
+default:
+  timeout: 30m
+
+stages:
+  - regress
+
+regress_iso:
+  stage: regress
+  variables:
+    ISO_URL: ""        # Pipeline 变量传入 ISO 下载链接
+    ISO_SHA256: ""     # 可选，SHA256 校验
+    QEMU_BIN: ""       # 留空则自动探测（系统包 → ~/qemu-user/qemu.sh）
+  before_script:
+    - apt-get update -qq
+    - apt-get install -y -qq \
+        qemu-system-x86 qemu-system-data seabios ipxe-qemu vgabios \
+        xorriso e2fsprogs util-linux coreutils curl zstd 2>/dev/null || true
+    # ---- 三层降级 ----
+    - |
+      if ! command -v qemu-system-x86_64 >/dev/null; then
+        echo "[i] system QEMU missing -> probing KVM node"
+        bash scripts/kvm-node-setup.sh --check-only || true
+      fi
+      if ! command -v qemu-system-x86_64 >/dev/null; then
+        echo "[i] installing userspace QEMU (no root)"
+        bash scripts/qemu-userspace-install.sh "$HOME/qemu-user"
+        export QEMU_BIN="$HOME/qemu-user/qemu.sh"
+      fi
+  script:
+    - |
+      if [ -z "$ISO_URL" ]; then
+        echo "❌ ISO_URL 变量未设置（Pipeline Variables → CI/CD Variables 添加）"
+        exit 1
+      fi
+      ISO_PATH="/tmp/yuchenos-test.iso"
+      echo "Downloading ISO from $ISO_URL ..."
+      curl -L -f --retry 3 --retry-delay 5 -o "$ISO_PATH" "$ISO_URL"
+      if [ -n "$ISO_SHA256" ]; then
+        ACTUAL=$(sha256sum "$ISO_PATH" | awk '{print $1}')
+        if [ "$ACTUAL" != "$ISO_SHA256" ]; then
+          echo "❌ SHA256 mismatch: expected $ISO_SHA256, got $ACTUAL"
+          exit 1
+        fi
+        echo "✅ SHA256 verified: $ACTUAL"
+      fi
+      chmod +x scripts/regress_iso.sh
+      set +e
+      QEMU_BIN="$QEMU_BIN" scripts/regress_iso.sh "$ISO_PATH"
+      REGRESS_EXIT=$?
+      set -e
+      if [ $REGRESS_EXIT -eq 0 ]; then
+        echo "✅ REGRESSION TEST: PASS"
+      else
+        echo "❌ REGRESSION TEST: FAIL (exit $REGRESS_EXIT)"
+        exit $REGRESS_EXIT
+      fi
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths:
+      - /tmp/yuchen_regress_*/
+    name: "regress-logs-${CI_JOB_STATUS}"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "web"            # 手动触发
+    - if: $CI_COMMIT_TAG =~ /^v/                  # Tag 推送自动跑
