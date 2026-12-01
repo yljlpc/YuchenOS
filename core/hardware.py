@@ -56,6 +56,7 @@ class Disk:
     is_system_disk: bool = False          # 护栏: 系统盘禁止写入
     is_media_disk: bool = False           # 护栏: 安装介质盘
     is_in_use: bool = False               # 护栏: 盘上有活动挂载点（非系统盘）
+    fd_holder_pids: list = field(default_factory=list)   # 护栏: 持有该盘块设备 fd 的进程（VFS「打开实例」层）
     guardrail: str = ""                   # 命中护栏的原因（供 UI 展示）
     partitions: list = field(default_factory=list)
 
@@ -152,8 +153,78 @@ def _mounted_roots() -> set[str]:
     return whole
 
 
-def detect() -> list[Disk]:
-    """枚举所有整盘 + 分区，并打上护栏标记。"""
+def _block_fd_holders(proc_root: str = "/proc",
+                     disk_names: set | None = None) -> dict[str, list]:
+    """VFS「打开实例」层：扫 /proc/*/fd，找出**持有块设备 fd** 的进程。
+
+    返回 {整盘名: [持有该盘某块设备(/dev/整盘名 或 /dev/整盘名N) 的 pid, ...]}。
+
+    为什么需要（第 20 章 VFS 三层）：现有 is_in_use 只看**挂载点**（路径引用
+    层），会漏掉「盘被某进程 fd 打开但没挂载」的情形（如 LVM/RAID 底层被
+    某工具占用、loop 设备、备份进程持有原始块设备）。inode→打开实例→fd，
+    真正「正在使用」的证据是**打开实例（open file description）**，即
+    /proc/<pid>/fd 指向块设备。
+
+    匹配策略（零依赖，只读 /proc + /dev，不 stat 权限）：
+      - 读 /proc/<pid>/fd/* 的符号链接目标（readlink），形如 /dev/sdb、/dev/sdb3、
+        /dev/dm-0、/dev/loop0、/dev/mapper/...
+      - 归一化到整盘名（sdb3→sdb、nvme0n1p2→nvme0n1、dm-0 保留），
+        若 disk_names 给定了就只统计其中的盘（避免把 / 自己那些 fd 也算进去时
+        误伤 —— 反正系统盘已被 system_disk 拦，这里只是补充非系统盘的 in-use）。
+      - 读不到 /proc/<pid>/fd（权限/僵尸）跳过，不 crash。
+
+    参数 proc_root / disk_names 可注入合成树做无头测试（不依赖真实硬件/进程）。
+    """
+    import re
+    holders: dict[str, list] = {}
+    try:
+        pids = os.listdir(proc_root)
+    except OSError:
+        return holders
+
+    for pid in pids:
+        if not pid.isdigit():
+            continue
+        fd_dir = os.path.join(proc_root, pid, "fd")
+        try:
+            fds = os.listdir(fd_dir)
+        except OSError:
+            continue   # 进程已退 / 无权限 → 跳过
+        pid_hits: set[str] = set()
+        for fd in fds:
+            try:
+                target = os.readlink(os.path.join(fd_dir, fd))
+            except OSError:
+                continue
+            # 只关心块设备 /dev/...
+            if not target.startswith("/dev/"):
+                continue
+            dev_name = target[len("/dev/"):]
+            # 归一化到整盘名。只统计认识的整块设备族（sd*/hd*/nvme*/md*/dm-*/
+            # loop*/sr*）；**不认识的名字（urandom/null/pts 等字符设备/伪设备）
+            # 直接跳过** —— 误收字符设备会把「进程打开了 /dev/null」错判成「盘被占用」。
+            # re.match 匹配前缀即得整盘名（sdb3→sdb、nvme0n1p2→nvme0n1），
+            # 字符设备（urandom 等）不命中任何整盘族 → 自然被排除。
+            m = re.match(r"^(nvme\d+n\d+|sd[a-z]|hd[a-z]|vd[a-z]|xvd[a-z]|md\d+|dm-\d+|loop\d+|sr\d+)", dev_name)
+            if not m:
+                continue
+            whole = m.group(0)
+            if disk_names is not None and whole not in disk_names:
+                continue
+            pid_hits.add(whole)
+        if pid_hits:
+            for w in pid_hits:
+                holders.setdefault(w, [])
+                holders[w].append(int(pid))
+    return {k: sorted(set(v)) for k, v in holders.items()}
+
+
+def detect(proc_root: str = "/proc", disk_names_filter: bool = True) -> list[Disk]:
+    """枚举所有整盘 + 分区，并打上护栏标记。
+
+    proc_root 可注入（合成 /proc 树做无头测试）；
+    disk_names_filter=True 时 fd 持有扫描只统计已探测到的整盘（避免误伤）。
+    """
     disks: list[Disk] = []
     system_roots = _mounted_roots()
 
@@ -207,6 +278,22 @@ def detect() -> list[Disk]:
             d.is_in_use = True
             d.guardrail = (d.guardrail or
                 f"盘上有活动挂载点（{', '.join(d.mountpoints)}），禁止写入")
+
+    # ---- VFS「打开实例」层：fd 持有扫描（补充"有挂载点"漏掉的情形）----
+    # 某进程持有该盘块设备 fd（未挂载）→ 同样 is_in_use，护栏文案区分。
+    # 合成 /proc 注入时 disk_names_filter 由调用方控制；默认只统计已探到的整盘。
+    if proc_root:
+        known = {d.name for d in disks}
+        fdmap = _block_fd_holders(proc_root, known if disk_names_filter else None)
+        for d in disks:
+            pids = fdmap.get(d.name)
+            if pids:
+                d.fd_holder_pids = pids
+                # 非系统/介质盘被 fd 持有 → 也算 in-use（补充漏判）
+                if not d.is_system_disk and not d.is_media_disk:
+                    d.is_in_use = True
+                    d.guardrail = (d.guardrail or
+                        f"盘被进程 {','.join(map(str, pids))} 持有块设备 fd（未挂载），禁止写入")
     return disks
 
 
