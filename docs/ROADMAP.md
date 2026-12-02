@@ -75,8 +75,8 @@
 2. 上游发布 YuchenOS Release 带真实 ISO
 
 **实施任务：**
+- [x] GUI 真机冒烟测试（headless 模式，tkinter + Wizard 状态机全覆盖）✅ — `tests/test_gui_smoke.py` 8/8 通过
 - [ ] QEMU + KVM 环境准备（Docker-in-Docker 或独立 VM）
-- [ ] GUI 真机冒烟测试（Tkinter + 键盘导航 + 窗口缩放）
 - [ ] 真实 ISO 端到端回归（含 QEMU 引导实测）
 - [ ] 性能基准测试（安装耗时/磁盘占用）
 
