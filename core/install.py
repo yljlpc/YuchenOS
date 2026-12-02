@@ -186,6 +186,12 @@ class InstallPlan:
     abi: Optional[AbiPreflight] = None       # 写盘前的 ABI 预检结果
     wayland: Optional[dict] = None           # 写盘前的 Wayland/musl 就绪度
     lsm: Optional[LsmPreflight] = None       # 写盘前的 LSM 安全配置预检
+    # LUKS 加密支持（Phase 3a）
+    encrypted: bool = False                  # 是否对根分区启用 LUKS2 加密
+    luks_version: str = "luks2"              # LUKS 版本 ("luks1" | "luks2")
+    luks_pbkdf: str = "argon2id"             # 密钥派生函数
+    luks_uuid: str = ""                      # 加密卷 UUID（运行时填充）
+    recovery_key_path: str = ""              # recovery key 导出路径
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -197,13 +203,26 @@ class InstallPlan:
 
 def _mkfs_cmds(plan: InstallPlan) -> list[str]:
     cmds = []
+    
+    # LUKS 加密层：在 mkfs 之前格式化并打开映射
+    if plan.encrypted and plan.target_root:
+        mapper_name = "encrypted_root"
+        cmds.append(
+            f"cryptsetup luksFormat --type {plan.luks_version} "
+            f"--pbkdf {plan.luks_pbkdf} --quiet {plan.target_root}"
+        )
+        cmds.append(f"cryptsetup open {plan.target_root} {mapper_name}")
+        # 后续 mkfs 操作在 /dev/mapper/encrypted_root 上执行
+        plan._mapper_device = f"/dev/mapper/{mapper_name}"
+    
     if plan.target_efi:
         cmds.append(f"mkfs.vfat -F 32 {plan.target_efi}")
-    # 根据 root_fs 选择格式化命令
+    # 根据 root_fs 选择格式化命令（若加密则用 mapper device）
+    root_dev = getattr(plan, '_mapper_device', plan.target_root)
     if plan.root_fs == "btrfs":
-        cmds.append(f"mkfs.btrfs -f {plan.target_root}")
+        cmds.append(f"mkfs.btrfs -f {root_dev}")
     else:  # ext4 (default)
-        cmds.append(f"mkfs.ext4 {plan.target_root}")
+        cmds.append(f"mkfs.ext4 {root_dev}")
     # swap
     if plan.target_swap:
         cmds.append(f"mkswap {plan.target_swap}")
@@ -226,6 +245,14 @@ def _copy_cmds(plan: InstallPlan) -> list[str]:
 
 
 def _grub_cmds(plan: InstallPlan) -> list[str]:
+    # 构建内核命令行：若加密需在 root= 前注入 cryptdevice
+    cmdline_extra = ""
+    if plan.encrypted and plan.luks_uuid:
+        cmdline_extra = (
+            f"cryptdevice={plan.target_root}:"
+            f"encrypted_root root=/dev/mapper/encrypted_root"
+        )
+    
     if plan.boot_mode == "uefi" and plan.target_efi:
         return [
             f"grub-install --bootloader-id=yuchenos "
@@ -251,6 +278,21 @@ def _config_cmds(plan: InstallPlan) -> list[str]:
         cmds.append(f"chroot {mnt} useradd -m -s /bin/bash {plan.first_user}")
     # 开机进图形界面
     cmds.append(f"chroot {mnt} systemctl set-default graphical.target")
+    
+    # LUKS recovery key 导出（若启用加密）
+    if plan.encrypted and plan.recovery_key_path:
+        cmds.append(
+            f"# 导出 LUKS recovery key 到安全介质\n"
+            f"cryptsetup luksHeaderBackup {plan.target_root} "
+            f"--header-backup-file {plan.recovery_key_path}.bak"
+        )
+        # 生成随机 recovery key 并写入明文文件（需 chmod 600）
+        cmds.append(
+            f"dd if=/dev/urandom bs=64 count=1 2>/dev/null | "
+            f"base64 > {plan.recovery_key_path}"
+        )
+        cmds.append(f"chmod 600 {plan.recovery_key_path}")
+    
     return cmds
 
 
