@@ -76,6 +76,7 @@ class SecurityReport:
 
     @property
     def severities(self) -> List[str]:
+        """Return sorted unique severity levels present in findings."""
         all_sev = [f.severity for f in self.suid_findings]
         all_sev += [f.severity for f in self.mount_findings]
         return sorted(set(all_sev)) or []
@@ -358,6 +359,7 @@ def _shell_contract(rep: SecurityReport) -> None:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
+    """CLI entry-point for security audit command."""
     ap = argparse.ArgumentParser(
         description="Security audit: SUID scanning, mount perms, file integrity")
     ap.add_argument("--rootfs", default="/", help="Root filesystem to audit")
