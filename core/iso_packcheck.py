@@ -212,6 +212,7 @@ def shell_env(rep: PackCheckVerdict) -> str:
 
 
 def format_report(rep: PackCheckVerdict) -> str:
+    """Format PackCheckVerdict as human-readable pass/fail report.    """
     icon = {"OK": "✓", "OVER_CAPACITY": "✗"}.get(rep.verdict, "?")
     lines = [
         "=" * 52,

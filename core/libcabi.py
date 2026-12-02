@@ -565,6 +565,7 @@ def scan_binaries(root: str, limit: int = 4000) -> List[BinaryFinding]:
 # ---------------------------------------------------------------------------
 def format_report(root: str, libc: Optional[LibcInfo] = None,
                   findings: Optional[List[BinaryFinding]] = None) -> str:
+    """Format LibcInfo as human-readable ABI compatibility report.    """
     if libc is None:
         libc = detect_libc(root)
     if findings is None:

@@ -284,6 +284,7 @@ def probe_real(rootfs: str = "", sysroot: str = "/") -> ProbeResult:
 # 输出格式化
 # ---------------------------------------------------------------------------
 def format_report(rep: ShirudoReadiness) -> str:
+    """Format ShirudoReadiness as human-readable eBPF security readiness report.    """
     icon = {"READY": "✓", "PARTIAL": "△", "NO_PATCHED_KERNEL": "✗",
             "NO_TPM": "✗", "NOT_SHIPPED": "✗", "UNKNOWN": "?"}.get(rep.verdict, "?")
     lines = [

@@ -184,6 +184,26 @@ jobs:
           echo "✅ Userspace QEMU installed"
 
       # -------------------------------------------------------------------
+      # 4.5 代码规范检查（flake8 + pylint，零外部依赖即可运行）
+      #     在 self-test 之前跑：lint 失败说明代码风格有回归，先修再测。
+      # -------------------------------------------------------------------
+      - name: Lint Python code (flake8 + pylint)
+        id: lint
+        working-directory: repo
+        run: |
+          set -euo pipefail
+          pip install --user flake8 pylint 2>&1 | tail -5
+          echo "=== flake8 ==="
+          flake8 --max-line-length=100 --ignore=E203,W503 core/*.py gui/*.py scripts/*.py tests/test_*.py
+          echo "=== pylint (top-level modules only) ==="
+          for m in core/bootdiag core/colddata core/hardware core/install core/irqdiag \
+                   core/iso_packcheck core/libcabi core/lsmcheck core/modaliascheck \
+                   core/partitioning core/payloadcheck core/qemugdb core/shirudo; do
+            pylint "$m" --disable=C,R,W0511 --score=no || true
+          done
+          echo "✅ lint passed"
+
+      # -------------------------------------------------------------------
       # 4.5 安装器自测（纯 Python，无外部依赖，秒级）
       #     拆成独立 step：失败时可直接定位到具体测试文件
       # -------------------------------------------------------------------

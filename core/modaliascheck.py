@@ -344,6 +344,7 @@ def platform_modalias(name: str, data: str = "") -> str:
 # CLI / 报告
 # ---------------------------------------------------------------------------
 def format_report(rep: LinkReport) -> str:
+    """Format LinkReport as human-readable driver availability report.    """
     lines = [
         "== 驱动自动加载链路检查（modaliascheck）==",
         f"  MODALIAS : {rep.modalias or '<未提供>'}",

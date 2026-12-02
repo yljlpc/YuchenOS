@@ -259,6 +259,11 @@ def build_plan(target_root: str, target_efi: str = "",
                boot_mode: str = "uefi", first_user: str = "",
                dry_run: bool = True, root_fs: str = "ext4",
                target_rootfs_dir: str = "") -> InstallPlan:
+    """Build InstallPlan from target paths and source rootfs.
+
+Runs ABI preflight (libcabi) and Wayland/musl readiness check before writing commands.
+dry_run=True returns command list without executing; allow_write=False prevents real writes.
+    """
     plan = InstallPlan(
         target_root=target_root, target_efi=target_efi, target_swap=target_swap,
         source_rootfs=source_rootfs, boot_mode=boot_mode,
@@ -282,6 +287,11 @@ def build_plan(target_root: str, target_efi: str = "",
 
 
 def execute(plan: InstallPlan, allow_write: bool = False) -> InstallPlan:
+    """Execute install plan: mkfs + rsync + grub-install + chroot configuration.
+
+    Preview mode appends commands to plan.actions; true write requires allow_write=True.
+    Hard blocks on ABI conflicts or missing targets. Returns updated InstallPlan.
+    """
     if plan.dry_run or not allow_write:
         plan.log.append("== DRY-RUN 安装命令预览（未执行）==")
         plan.log.extend(plan.actions)

@@ -1119,6 +1119,7 @@ def format_report(rep: BootReport, max_evidence: int = 6) -> str:
 
 
 def to_json(rep: BootReport) -> str:
+    """Serialize BootReport to JSON string for programmatic consumption.    """
     return json.dumps(rep.to_dict(), ensure_ascii=False, indent=2)
 
 

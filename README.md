@@ -98,3 +98,48 @@ yuchenos-installer/
 - [ ] 安装器 GUI 真机冒烟（目前只做 headless，未走过键盘导航）
 - [ ] `docs/workflows/README.md` 归档为历史记录（原描述 workflow 不在 `.github/` 的原因已失效）
 - [ ] aarch64/L4T 变体：在 `STAGE_RULES["l4t"]` 基础上补实测标记
+
+## 生产部署
+
+### 环境要求
+
+| 组件 | 最低版本 | 说明 |
+|------|---------|------|
+| Python | 3.8+ | 仅标准库，零外部依赖 |
+| Linux 内核 | 4.4+ | 需要 /sys/block、/proc/mounts、/proc/interrupts |
+| parted | 任意 | 分区操作需要（安装介质通常预装） |
+| rsync | 任意 | 根文件系统复制（同上） |
+| grub-install | 任意 | EFI/BIOS 引导写入 |
+
+### 已知限制
+
+1. **GUI 仅支持 X11/Wayland** —— 无头服务器需先用 `tests/test_headless.py` headless 模式验证。
+2. **QEMU 实测需要 KVM** —— GitHub Actions ubuntu-latest 默认有，自建 runner 可能缺失；已提供 userspace fallback。
+3. **aarch64/L4T 变体尚未完成** —— `STAGE_RULES["l4t"]` 定义了 Jetson 启动规则，但缺少实测验证。
+4. **Shirudo eBPF 就绪度检查** —— 需要打补丁内核 + TPM 2.0 + 签名密钥链，安装介质上无法自证全部条件。
+
+### 阻塞项追踪
+
+当前生产化 Roadmap 的完整风险缓解与成功指标见 [`docs/ROADMAP.md`](./docs/ROADMAP.md)。主要阻塞项：
+
+- **QEMU/KVM 环境**：需要外部基础设施审批或 Docker-in-Docker 方案
+- **上游 Release**：等待官方 YuchenOS ISO 产物发布
+- **GUI 真机冒烟**：需要 X11/Wayland 显示环境
+
+### 快速验证清单
+
+```bash
+# 1. 语法检查
+make syntax
+
+# 2. 全量自测（秒级）
+python3 tests/test_headless.py
+python3 tests/test_bootdiag.py
+python3 tests/test_shirudo.py
+
+# 3. 生成自检 ISO
+bash scripts/make-selftest-iso.sh build/selftest
+
+# 4. 静态回归（无需 QEMU）
+bash scripts/regress_iso.sh build/selftest/yuchenos-selftest.iso --no-qemu
+```

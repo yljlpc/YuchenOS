@@ -281,6 +281,7 @@ def shell_env(rep: TruncationVerdict) -> str:
 
 
 def format_report(rep: TruncationVerdict) -> str:
+    """Format TruncationVerdict as human-readable payload integrity report.    """
     icon = {"HEALTHY": "✓", "BENIGN_TRUNCATION": "△",
             "FATAL_TRUNCATION": "✗"}.get(rep.verdict, "?")
     lines = [

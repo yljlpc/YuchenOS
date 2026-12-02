@@ -265,6 +265,7 @@ def _human(n: float) -> str:
 
 
 def format_report(rep: ColdReport, top: int = 20) -> str:
+    """Format ColdReport as human-readable text showing reclaimable files.    """
     lines = [
         "== rootfs 冷数据探测（colddata，agedu 风格）==",
         f"  根目录   : {rep.root}",

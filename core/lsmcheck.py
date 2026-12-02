@@ -231,6 +231,7 @@ def _finding(rep: LsmCheckReport, kind: str, severity: str,
 # 报告 / CLI
 # ---------------------------------------------------------------------------
 def format_report(rep: LsmCheckReport) -> str:
+    """Format LsmCheckReport as human-readable security config report.    """
     lines = [
         "== LSM 安全配置检查（lsmcheck）==",
         f"  cmdline : {rep.cmdline or '<未提供>'}",

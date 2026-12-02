@@ -322,6 +322,7 @@ def diagnose(
 # 人类可读报告
 # ---------------------------------------------------------------------------
 def format_report(rep: IrqReport) -> str:
+    """Format IrqReport as human-readable diagnostic output with health band.    """
     lines = [
         "=" * 50,
         "中断系统诊断（core/irqdiag）",

@@ -46,9 +46,11 @@ class PartitionPlan:
     log: list = field(default_factory=list)
 
     def to_dict(self) -> dict:
+        """Serialize PartitionPlan to dict for JSON serialization."""
         return asdict(self)
 
     def save(self, path: str) -> None:
+        """Persist PartitionPlan to JSON file for later resume or audit."""
         with open(path, "w") as f:
             json.dump(self.to_dict(), f, ensure_ascii=False, indent=2)
 
