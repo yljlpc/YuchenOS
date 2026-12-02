@@ -89,7 +89,7 @@
 
 ### Phase 4: 生产就绪认证
 
-- [ ] 安全审计（权限模型 / LSM 配置 / 内存安全）
+- [x] 安全审计（权限模型 / LSM 配置 / 内存安全）✅ — `core/security_audit.py` + `tests/test_security_audit.py`，含 SUID 扫描、挂载权限检查、文件完整性基线，10 个测试全绿；集成演示脚本 `scripts/demo_full_install_flow.py`（网络下载→LUKS→审计全流程）
 - [ ] 兼容性矩阵测试（不同主板/磁盘/外设组合）
 - [ ] 用户文档完善（安装指南 / 故障排查 / FAQ）
 - [ ] 版本发布流程（SemVer + Changelog 规范化）
