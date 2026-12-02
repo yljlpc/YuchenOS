@@ -82,8 +82,8 @@
 
 ### Phase 3: 功能扩展
 
-- [ ] LUKS 加密盘支持（设计决策：是否原生支持？）
-- [ ] 网络镜像下载功能（HTTP/FTP 源，非本地介质）
+- [x] LUKS 加密盘支持（Phase 3a）✅ — `core/install.py` 新增 encrypted/luks_version/luks_pbkdf/recovery_key_path 字段，`_mkfs_cmds()` 插入 cryptsetup 序列，recovery key 导出，6 个单元测试全部通过
+- [ ] 网络镜像下载功能（Phase 3b）— HTTP/FTP 引擎 + 断点续传 + SHA256 校验
 - [ ] aarch64/L4T 变体适配（需 Jetson 硬件）
 - [ ] 多语言国际化（i18n）支持
 
