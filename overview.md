@@ -52,3 +52,28 @@ REGRESSION TEST: PASS
 
 ---
 更新时间：2026-12-02 08:40 UTC
+
+---
+
+## kernel-lab 自动化流水线 (2026-12-02)
+
+### 交付脚本
+```
+scripts/sync-kernel-lab.sh          # 浅克隆 + 增量检测
+scripts/build-kernel-lab-exercises.sh # 30章配置扫描 + 环境检查
+scripts/auto-adapt-kernellab.sh     # 产物适配
+scripts/run-full-pipeline.sh        # 一键串联
+```
+
+### 同步状态
+- HEAD: 75a7d1c5bd0fd81b1873f1083131687356a0fa41
+- 课程数: 30章，kernel=6.12.114
+- 本地路径: /tmp/kernel-lab-sync/kernel-lab
+
+### 阻塞项
+- Docker 未安装在当前环境
+- kernel-lab 实验需容器运行 guest.sh
+
+### 替代方案
+已生成课程资料索引: docs/kernel-lab_course_index.md
+包含 30 章课程列表 + 对应 YuchenOS 诊断模块映射
