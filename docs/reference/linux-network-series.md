@@ -2457,3 +2457,63 @@ super_operations 关键方法：`alloc_inode`/`destroy_inode`（inode 生命周�
 | f_count 归零触发 release | `core/auto_update.py` 清理器 | 引用计数归零自动清理 |
 | inode 是文件身份 | `core/payloadcheck.py` four_coordinates | 产物版本/身份坐标 ↔ inode 唯一性 |
 | LRU 链表管理 dentry/inode | `core/colddata.py` 冷数据探测 | LRU 淘汰 ↔ 冷热数据判定 |
+
+---
+
+## 38. 文件落盘：sync / fsync / fdatasync（来源：nick / 嵌入式软件开发交流）
+
+### 问题：write() 不等于落盘
+
+`write()` 数据先经过层层缓存（用户空间 + 内核空间）才到磁盘——缓存加速读写，但也带来**掉电丢数据**风险。
+
+| 缓存层 | 说明 |
+|--------|------|
+| 用户空间缓存 | 应用自管 + 库维护（stdio 缓冲：printf 要 `\n` 或 `fflush()` 才输出） |
+| 内核空间缓存 | `write()` 先入内核缓冲区，需显式刷新才落盘 |
+
+### 三个刷新系统调用
+
+| 调用 | 范围 | 刷新内容 |
+|------|------|---------|
+| `sync()` | **所有文件** | 数据 + 元数据 |
+| `fsync(fd)` | 指定文件 | 数据 + 元数据（修改日期、长度等） |
+| `fdatasync(fd)` | 指定文件 | **仅数据**（元数据按需——更快） |
+
+sync 与 fsync 功能近似（落盘后返回），区别是前者全局、后者单文件。fdatasync 更省——不一定刷元数据。
+
+### 两种方案
+
+**方案一：写完显式调用**
+
+```c
+write(fd, buf, len);
+fsync(fd);            // 或 fdatasync(fd) / sync()
+```
+
+**方案二：打开时设置标志位**
+
+```c
+fd = open("file", O_RDWR | O_CREAT | O_SYNC, S_IRUSR | S_IWUSR);
+```
+
+| 标志 | 效果 |
+|------|------|
+| `O_SYNC` | 每次 write 后自动 fsync |
+| `O_DSYNC` | 每次 write 后自动 fdatasync |
+
+### 选型建议
+
+- 追求数据安全（日志、配置、关键状态）→ `fsync`/`O_SYNC`
+- 数据对但元数据无所谓（纯数据文件）→ `fdatasync`/`O_DSYNC`（性能更好）
+- 性能敏感且能容忍少量丢失 → 不刷（依赖内核周期写回）
+
+### 与 YuchenOS 的关联
+
+| 落盘知识点 | 项目融入 | 说明 |
+|-----------|---------|------|
+| write ≠ 落盘 | `core/install.py` 安装写入 | mkfs/rsync 完成后必须确认落盘才算成功 |
+| fsync 指定文件 | `real_install.py` 真写执行器 | 分区写完后 fsync 该分区设备 |
+| fdatasync 省元数据 | `core/auto_update.py` 日志写入 | 日志数据落盘即可，元数据不急 |
+| O_SYNC 打开即保证 | `core/payloadcheck.py` 产物校验 | 关键产物写入即落盘 |
+| 掉电丢数据风险 | `core/bootdiag.py` 健康度判定 | 安装中断电 → 数据不完整是硬故障 |
+| 用户/内核双层缓存 | `core/bootdiag.py` 日志解析 | printf 缓冲 ↔ write 缓冲的两层延迟 |
