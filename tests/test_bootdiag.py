@@ -294,6 +294,39 @@ def test_starvation():
     print("[4] ✓ 锁死三型：soft lockup=starvation / hung task=waiting 分开归类")
 
 
+def test_lockup_quantify():
+    """锁死量化：CPU/时长/线程/PID 解析 + 六类成因自动推断。"""
+    # kswapd 线程 → 应推断 ④ 内存回收抖动
+    rep = _diag("\n".join([
+        "[   30.000000] NMI watchdog: BUG: soft lockup - CPU#0 stuck for 22s! [kswapd/0:123]",
+        "[   30.001000] INFO: task kswapd/0:123 blocked for more than 30 seconds.",
+    ]))
+    d = next(x for x in rep.diagnoses if x.category == "SOFT_LOCKUP")
+    assert "CPU#0" in d.detail, f"应解析 CPU#0：{d.detail}"
+    assert "22s" in d.detail, f"应解析 22s：{d.detail}"
+    assert "kswapd" in d.detail, f"应解析线程名：{d.detail}"
+    assert "④" in d.detail, f"kswapd 应推断 ④ 内存回收：{d.detail}"
+    h = next(x for x in rep.diagnoses if x.category == "HUNG_TASK")
+    assert "kswapd" in h.detail, f"hung task 应解析进程名：{h.detail}"
+    print("[4b] ✓ 锁死量化：CPU/时长/线程解析 + kswapd→④ 成因推断")
+
+
+def test_lockup_triage():
+    """六类成因自动推断：不同线程名命中不同成因。"""
+    cases = [
+        ("kswapd", "④"),
+        ("kcompactd", "④"),
+        ("migration/0:68", "①"),
+        ("msgr-worker-1", "⑤"),
+        ("kworker/u8:4", "①"),
+    ]
+    for thread, expected in cases:
+        rep = _diag(f"[   30.000000] NMI watchdog: BUG: soft lockup - CPU#0 stuck for 22s! [{thread}:123]")
+        d = next(x for x in rep.diagnoses if x.category == "SOFT_LOCKUP")
+        assert expected in d.detail, f"线程 {thread} 应推断 {expected}，实际：{d.detail}"
+    print("[4c] ✓ 六类成因自动推断：kswapd→④ / migration→① / msgr→⑤ / kworker→①")
+
+
 def test_panic():
     rep = _diag(_log_panic())
     cats = [d.category for d in rep.diagnoses]
@@ -550,6 +583,8 @@ if __name__ == "__main__":
     test_media_overrun_and_degraded()
     test_ansi_normalization()
     test_starvation()
+    test_lockup_quantify()
+    test_lockup_triage()
     test_panic()
     test_stage_stall()
     test_switch_root_not_false_stall()

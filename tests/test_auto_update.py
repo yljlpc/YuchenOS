@@ -34,6 +34,7 @@ from core.auto_update import (  # noqa: E402
     find_old_logs,
     find_cache_files,
     find_deleted_open_files,
+    release_deleted_open_file,
     run_cleanup,
     run_update,
     format_report,
@@ -82,6 +83,36 @@ def test_find_deleted_open_files():
         # min_size 过滤生效
         assert find_deleted_open_files(proc_root=procroot, min_size=1) == []
     print("[1b] ✓ 幽灵文件扫描（readlink + (deleted) 后缀命中）")
+
+
+def test_release_deleted_open_file():
+    """[1c] 热截断已删仍打开的幽灵文件（真实内核行为）。
+
+    真实场景：进程打开日志文件 → rm 删除文件名 → fd 仍持有 →
+    : > /proc/PID/fd/N 截断 → 空间释放、进程无感。
+    合成环境用 /proc/self/fd 模拟真实内核行为。
+    """
+    # 创建一个文件，打开 fd，然后 unlink 删除文件名
+    with tempfile.TemporaryDirectory() as tmpdir:
+        real_path = os.path.join(tmpdir, "app.log")
+        with open(real_path, "w") as f:
+            f.write("x" * 8192)  # 8KB 内容
+        fd = os.open(real_path, os.O_RDWR)
+        os.unlink(real_path)  # 删文件名，fd 仍持有
+        # 此时 /proc/self/fd/N 指向已删文件
+        fd_link = f"/proc/self/fd/{fd}"
+        assert os.path.exists(fd_link), "fd 链接应存在"
+        # 构造 CleanupItem
+        item = CleanupItem(path=f"{fd_link} -> {real_path} (deleted)",
+                          size_bytes=8192, reason="deleted_open")
+        # 热截断
+        ok = release_deleted_open_file(item)
+        assert ok, "截断应成功"
+        # 验证 fd 指向的文件已截断（通过 stat fd 链接）
+        size = os.stat(fd_link).st_size
+        assert size == 0, f"截断后大小应为 0，实际 {size}"
+        os.close(fd)
+    print("[1c] ✓ 幽灵文件热截断（真实内核 /proc/self/fd 验证）")
 
 
 def test_find_old_kernels():
@@ -243,6 +274,7 @@ def main():
     tests = [
         test_find_temp_files,
         test_find_deleted_open_files,
+        test_release_deleted_open_file,
         test_find_old_kernels,
         test_find_old_modules,
         test_find_old_logs,

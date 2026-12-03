@@ -284,7 +284,7 @@ FAILURE_RULES: tuple = (
     ),
     FailureRule(
         "HUNG_TASK",
-        " hung task（进程睡死等锁/等 IO，非 CPU 问题）",
+        "hung task（进程睡死等锁/等 IO，非 CPU 问题）",
         r"INFO: task \S+ blocked for more than \d+ seconds|hung_task",
         "waiting",
         "进程进入不可中断睡眠（D 状态）超时（默认 120s，"
@@ -537,6 +537,103 @@ def parse_call_trace(lines: list[str], start: int, max_frames: int = 8) -> list[
         if body.lstrip().startswith("---[ end trace"):
             break
     return frames
+
+
+# ---------------------------------------------------------------------------
+# 锁死三型量化（萃取自「Linux日志」专辑第 4 篇）
+# ---------------------------------------------------------------------------
+#
+# soft lockup 日志格式：
+#   NMI watchdog: BUG: soft lockup - CPU#35 stuck for 22s! [msgr-worker-1:30374]
+# 字段：CPU 编号、卡住时长（秒）、在场线程名、PID
+#
+# hard lockup 日志格式：
+#   NMI watchdog: BUG: hard lockup - CPU#0 stuck for 23s! [swapper/0:0]
+#
+# hung task 日志格式：
+#   INFO: task kworker/0:1:123 blocked for more than 120 seconds.
+# 字段：进程名（含 kthread 后缀）、阻塞时长（秒）
+#
+# 六类成因自动推断（按线程名关键词匹配）：
+#   kswapd/kcompactd → ④ 内存回收抖动
+#   migration         → ① 内核态死循环 或 ⑥ 虚拟化 steal
+#   eth/enp/bond/NET_RX → ③ 软中断/收包风暴 或 ⑤ 网卡硬件
+#   msgr-worker/ceph   → ⑤ 网卡/光模块硬件异常
+#   kworker           → ① 内核态死循环/驱动 bug
+#   其他              → 需人工排查
+
+_RE_SOFT_LOCKUP = re.compile(
+    r"CPU#(\d+)\s+stuck\s+for\s+(\d+)s!\s*\[([^\]]+):(\d+)\]"
+)
+_RE_HUNG_TASK = re.compile(
+    r"INFO:\s+task\s+(\S+)\s+blocked\s+for\s+more\s+than\s+(\d+)\s+seconds"
+)
+
+
+def _triage_lockup(thread_name: str) -> str:
+    """按在场线程名推断六类成因（萃取自专辑第 4 篇）。
+
+    线程名只是「在场者」，不代表肇事方 —— 但它能把排查方向收窄一半：
+    看到 kswapd 就不必查网卡，看到 msgr-worker 就不必查内存回收。
+    """
+    t = thread_name.lower()
+    if "kswapd" in t or "kcompactd" in t:
+        return "④内存回收抖动（kswapd/kcompactd 高压占核）"
+    if "migration" in t:
+        return "①内核态死循环 或 ⑥虚拟化 steal time 高（migration 线程被占，先看 mpstat %steal）"
+    if any(k in t for k in ("eth", "enp", "bond", "net_rx", "softirq")):
+        return "③软中断/收包风暴 或 ⑤网卡硬件异常（链路反复 up/down）"
+    if any(k in t for k in ("msgr", "ceph", "osd")):
+        return "⑤网卡/光模块硬件异常（异常收包路径占核）"
+    if "kworker" in t:
+        return "①内核态死循环/驱动 bug（看 Call Trace 指向哪个驱动函数）"
+    return "需人工排查：线程名未命中已知模式，看 Call Trace 与 /proc/softirqs"
+
+
+def _quantify_lockup(lines: list[str], evidence: list[tuple]) -> tuple:
+    """从锁死行解出 CPU/时长/线程/PID，提取 Call Trace，推断成因。
+
+    返回 (量化描述, 补充证据行)。
+    """
+    hit_lines = {n for n, _ in evidence}
+    detail_parts: list[str] = []
+    for n, text in evidence:
+        # soft / hard lockup 行
+        m = _RE_SOFT_LOCKUP.search(text)
+        if m:
+            cpu = m.group(1)
+            secs = m.group(2)
+            thread = m.group(3)
+            pid = m.group(4)
+            detail_parts.append(f"CPU#{cpu} 卡住 {secs}s，线程 {thread}[{pid}]")
+            triage = _triage_lockup(thread)
+            detail_parts.append(f"推断成因：{triage}")
+            # Call Trace：soft lockup 后通常跟着栈帧
+            frames = parse_call_trace(lines, n)
+            if frames:
+                top = frames[0]
+                detail_parts.append(
+                    f"Call Trace 首帧：{top[0]}+{top[1]}/{top[2] or '?'}"
+                )
+            continue
+        # hung task 行
+        m = _RE_HUNG_TASK.search(text)
+        if m:
+            task = m.group(1)
+            secs = m.group(2)
+            detail_parts.append(f"进程 {task} 阻塞 {secs}s")
+            detail_parts.append("排查：IO await 爆表→磁盘问题；等锁→查持锁方")
+            continue
+    detail = " | ".join(detail_parts) if detail_parts else ""
+    # 收集 Call Trace 行作为补充证据
+    extra_evidence: list[tuple] = []
+    for n, _ in evidence:
+        frames = parse_call_trace(lines, n)
+        for sym, off, size, line_no in frames[:4]:
+            if line_no not in hit_lines:
+                extra_evidence.append((line_no, f"  {sym}+{off}/{size or '?'}"))
+                hit_lines.add(line_no)
+    return detail, extra_evidence
 
 
 # ---------------------------------------------------------------------------
@@ -873,6 +970,15 @@ def _classify(lines: list[str]) -> list[Diagnosis]:
         elif rule.category in ("WARN_ON", "KERNEL_OOPS"):
             # 告警坐标 + 调用栈：这是 WARN 最有价值的部分（第 24 章）
             detail, extra_evidence = _quantify_warn(lines, evidence)
+            have = {n for n, _ in evidence}
+            for n, t in extra_evidence:
+                if n not in have:
+                    evidence.append((n, t))
+            evidence.sort(key=lambda x: x[0])
+        elif rule.category in ("SOFT_LOCKUP", "HARD_LOCKUP", "HUNG_TASK"):
+            # 锁死三型量化：CPU/时长/线程 + Call Trace + 六类成因推断
+            # （萃取自「Linux日志」专辑第 4 篇）
+            detail, extra_evidence = _quantify_lockup(lines, evidence)
             have = {n for n, _ in evidence}
             for n, t in extra_evidence:
                 if n not in have:

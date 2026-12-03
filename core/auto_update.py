@@ -175,6 +175,30 @@ def find_deleted_open_files(proc_root: str = "/proc",
     return items
 
 
+def release_deleted_open_file(item: CleanupItem) -> bool:
+    """热截断一个「已删仍打开」的幽灵文件（萃取自专辑第 5 篇）。
+
+    `: > /proc/PID/fd/N` —— 把已删文件的占用清零，进程手里的 fd 仍指向
+    同一个 inode，后续写入照常进行，不会因文件「没了」而报错。
+
+    与重启持有进程相比：进程无感、空间立即释放、日志轮转场景首选。
+    但对数据库等可能丢数据的进程，需人工确认后执行。
+
+    返回 True 表示截断成功。
+    """
+    if item.reason != "deleted_open":
+        return False
+    # path 形如 "/proc/<PID>/fd/<N> -> /var/log/app.log (deleted)"
+    # 提取 fd 路径部分（-> 之前）
+    fd_path = item.path.split(" -> ")[0] if " -> " in item.path else item.path
+    try:
+        with open(fd_path, "w") as f:
+            f.truncate(0)
+        return True
+    except OSError:
+        return False
+
+
 def find_old_kernels(keep: int = DEFAULT_KEEP_KERNELS,
                      boot_dir: str = "/boot") -> list[CleanupItem]:
     """查找 boot_dir 下过期内核镜像，保留最近 N 个。"""
@@ -359,13 +383,22 @@ def run_cleanup(
     rep.total_cleaned_bytes = sum(i.size_bytes for i in all_items)
 
     if ghosts:
+        # 每条幽灵文件生成可复制的热截断命令（萃取自专辑第 5 篇）
+        cmds = []
+        for g in ghosts[:5]:  # 最多展示 5 条，避免报告过长
+            fd_path = g.path.split(" -> ")[0] if " -> " in g.path else g.path
+            cmds.append(f"  : > {fd_path}")
+        ghost_detail = (
+            f"发现 {len(ghosts)} 个「已删仍打开」幽灵文件"
+            f"（{sum(g.size_bytes for g in ghosts) / 1024 / 1024:.1f} MiB 空间不释放）。\n"
+            f"热截断命令（进程无感，空间立即释放）：\n"
+            + "\n".join(cmds)
+            + "\n日常清日志用 truncate -s 0，不要 rm 正在写的日志。"
+        )
         rep.actions.append(UpdateAction(
             component="cleanup", action="report",
             status="warn",
-            detail=f"发现 {len(ghosts)} 个「已删仍打开」幽灵文件"
-                   f"（{sum(g.size_bytes for g in ghosts) / 1024 / 1024:.1f} MiB 空间不释放）。"
-                   f"处置：: > /proc/<PID>/fd/<N> 热截断，或重启持有进程。"
-                   f"日常清日志用 truncate -s 0，不要 rm 正在写的日志。",
+            detail=ghost_detail,
         ))
 
     if dry_run:

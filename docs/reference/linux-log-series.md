@@ -10,23 +10,63 @@
 
 **核心知识点：dmesg 读的是内存环形缓冲区，重启即清空。**
 
+### 原理
+
 | 概念 | 说明 |
 |------|------|
 | ring buffer | 内核日志驻留在内存的固定大小区域，新消息覆盖旧消息 |
 | `dmesg -T` | 把原始时间戳（开机秒数）转成可读日期时间 |
 | `kern.*` | rsyslog 设施选择器：内核来源的所有级别消息 |
-| `/var/log/kern.log` | rsyslog 落盘目标，加一行 `kern.* /var/log/kern.log` 即持久化 |
+| `/var/log/kern.log` | rsyslog 落盘目标 |
 
-**对项目的价值：**
-- bootdiag 读的是串口日志（已落盘），不受此问题影响
-- 但安装介质上的 dmesg 排查需注意：重启后缓冲区清空
-- 批量部署脚本的幂等写法（`grep -Fxq` 整行匹配 + 仅新增时重启服务）值得借鉴
+### 一行配置
 
-**一行配置：**
 ```bash
 # /etc/rsyslog.conf 或 /etc/rsyslog.d/ 下
 kern.*   /var/log/kern.log
 ```
+
+### 按级别拆分（进阶）
+
+| 配置行 | 记录内容 | 适用场景 |
+|--------|---------|---------|
+| `kern.err /var/log/kern-error.log` | 错误级别及以上 | 只想看错误 |
+| `kern.warn /var/log/kern-warn.log` | 警告级别及以上 | 预警 + 错误 |
+| `kern.*;kern.=info /var/log/kern-noinfo.log` | 所有，排除 info | 去掉常规提示 |
+
+> 小提示：rsyslog 选择器里 `kern.err` 表示 err 及更高级别（更紧急），`=` 表示精确匹配某一级别，分号连接多个选择器时后者覆盖前者。
+
+### 幂等批量部署脚本
+
+```bash
+#!/bin/bash
+config_line="kern.* /var/log/kern.log"
+if grep -Fxq "$config_line" /etc/rsyslog.conf; then
+    echo "配置已存在，无需修改。"
+else
+    echo "$config_line" >> /etc/rsyslog.conf
+    echo "已添加配置行到 /etc/rsyslog.conf。"
+    systemctl restart rsyslog
+    systemctl status rsyslog
+fi
+```
+
+要点：`grep -Fxq` 精确匹配整行（-F 固定字符串、-x 整行匹配、-q 静默），重复执行不会产生重复配置；只有真正新增了配置行才重启服务。
+
+### 验证方法
+
+```bash
+# 模拟一条内核事件（清除页缓存）
+echo 1 > /proc/sys/vm/drop_caches
+# 看内核日志有没有落盘
+tail -f /var/log/kern.log
+```
+
+### 对项目的价值
+
+- bootdiag 读的是串口日志（已落盘），不受此问题影响
+- 但安装介质上的 dmesg 排查需注意：重启后缓冲区清空
+- 批量部署脚本的幂等写法值得借鉴
 
 ---
 
@@ -34,9 +74,20 @@ kern.*   /var/log/kern.log
 
 **核心知识点：日志分两套体系，journald 管「收」，rsyslog 管「存」。**
 
-| 文件 | 内容 | 命令 |
-|------|------|------|
-| `/var/log/messages` | 系统与服务错误（首选） | `tail -f` |
+### 两套体系
+
+| 引擎 | 角色 | 存储 | 查看方式 |
+|------|------|------|---------|
+| systemd-journald | 统一收集内核与全部应用日志 | /run/log/journal（二进制、易失） | journalctl |
+| rsyslog | 按类型与优先级排序，写入持久文本文件 | /var/log/（文本文件） | tail / grep |
+
+关系：journald 收集并转发 → rsyslog 分类落盘，一个管「收」、一个管「存」。
+
+### /var/log 目录地图
+
+| 文件 | 记录什么 | 常用命令 |
+|------|---------|---------|
+| `/var/log/messages` | 系统与服务错误、信息（首选） | `tail -f` |
 | `/var/log/secure` | 登录认证、安全事件 | `tail -f` |
 | `/var/log/boot.log` | 开机引导过程 | `cat` |
 | `/var/log/cron` | 计划任务执行 | `tail -f` |
@@ -45,19 +96,38 @@ kern.*   /var/log/kern.log
 | `/var/log/btmp` | 登录失败记录 | `lastb` |
 | `/var/log/wtmp` | 登录/注销、启停永久记录 | `last` |
 
-**journalctl 高频命令：**
+> 三个文件最易混：lastlog 成功、btmp 失败、wtmp 全程。
+
+### journalctl 高频命令
+
 ```bash
-journalctl -n 10          # 最近 10 条
-journalctl -f             # 实时跟踪
-journalctl -u nginx       # 某服务日志
-journalctl _PID=1234      # 按 PID 过滤
-journalctl --since today  # 今天以来
-journalctl -k             # 只看内核日志
+journalctl                        # 全部日志
+journalctl -n 10                  # 最近 10 条
+journalctl -f                     # 实时跟踪（类似 tail -f）
+journalctl -u nginx.service       # 某服务日志
+journalctl _PID=1234              # 按进程 PID 过滤
+journalctl _UID=0                 # 按用户 UID 过滤（0=root）
+journalctl /usr/bin/bash          # 按可执行程序过滤
+journalctl --since today          # 今天以来的日志
+journalctl -k                     # 只看内核日志
+journalctl -p err                 # 只看错误级别
 ```
 
-**优先级记忆：** emerg → alert → crit → err → warning → notice → info → debug（越往上越严重越少见）
+### 优先级记忆
 
-**对项目的价值：**
+```
+emerg → alert → crit → err → warning → notice → info → debug
+越往上越严重、越少见；越往下越频繁、越啰嗦
+```
+
+### 排查口诀
+
+```
+先 --since 圈时间窗 → 再 -u 锁服务 → 最后 grep error/fail
+```
+
+### 对项目的价值
+
 - bootdiag 的阶段规则表与这套文件地图互补：串口日志映射到 boot.log 的角色
 - 排查口诀「先时间窗 → 再服务 → 后安全」可融入 bootdiag 的 advice 文案
 
@@ -67,18 +137,59 @@ journalctl -k             # 只看内核日志
 
 **核心知识点：先定「要看的」（白名单），再排「不要看的」（黑名单）。**
 
+### 两种思路
+
 | 思路 | 方向 | 适用场景 |
 |------|------|---------|
 | 白名单 | 命中即保留 | 已知问题关键字，精准定位 |
 | 黑名单 | 命中即排除 | 去掉高频干扰，浮现线索 |
 
-**四坑：**
-1. `then ~` 是全局丢弃（本机也不记录），不是「只不发平台」
-2. `contains` 大小写敏感，关键字不能太短太通用
-3. 改 rsyslog 配置后必须 `systemctl reload rsyslog`
-4. 顺序：先白名单确认问题关键字，再补黑名单——反过来会清掉故障现场
+两者不是二选一，而是可以组合使用的两把刀：白名单负责「圈定目标」，黑名单负责「清除噪音」。
 
-**对项目的价值：**
+### 主机层面过滤（rsyslog）
+
+```bash
+# /etc/rsyslog.conf
+if $msg contains 'session' or $msg contains 'TTY=unknown' or $msg contains 'zabbix' or $msg contains 'IPVS' or $msg contains 'veth' or $msg contains 'titanagent' or $msg contains 'k8s' or $msg contains 'br-' or $msg contains 'IPv6' or $msg contains 'qemu-ga' or $msg contains 'yrfs-' then ~
+```
+
+含义：消息包含任一关键字时，直接丢弃（`~` 是 discard 动作）。
+
+### 四个坑
+
+1. **`~` 是全局丢弃**，不是「只不发平台」——被匹配的日志本机日志文件也不会记录
+2. **`contains` 大小写敏感**，关键字不能太短太通用（`session` 会命中 sshd 登录会话）
+3. **改了不重载等于没改**——`systemctl reload rsyslog`（改动较大时 restart）
+4. **顺序：先白名单确认问题关键字，再补黑名单**——反过来大概率会把故障现场一起清掉
+
+### 本地过滤脚本
+
+```bash
+#!/bin/bash
+# 日志过滤脚本：自动选择 messages/syslog，过滤噪音，输出最后 N 行
+export LC_ALL=C
+
+MAX_FILES=10
+LOG_PRIMARY="messages*"
+LOG_FALLBACK="syslog*"
+MAX_SIZE="100M"
+MAX_AGE_DAYS=14
+TAIL_LINES=200
+
+filter_pattern="Session|session|sshd|titan|root|time|dbus|python|auditd|open|qemu-ga|Starting|Started|Cleanup|salt-minion|gse|GSE|crond|chronyd|rsyslogd|abrt-server|kubelet|containerd|yrfs|ignored|spins up|kubernetes|sftp-server|INFO|info|java|no destination available|successfully|execute\.log|online|Invalid argument|messages from|sae-harbor|callbacks suppressed|IPv6|image-cri-shim|container|spool|euid|paas|Cleaning error|ounting|clean|atop|Atop|dnf|monitor|Subscription|agent|snap|received.*signal: Hangup|systemd: Reloading\.|Unknown lvalue '.*' in section 'Service'|ceph-crash|unable to find a keyring|no keyring found|disabling cephx|error connecting to the cluster|AuthRegistry.*no keyring"
+
+# 查找日志文件
+tmp=$(find /var/log -maxdepth 1 -type f -name "$LOG_PRIMARY" -size -"$MAX_SIZE" -mtime -"$MAX_AGE_DAYS" -printf '%T@ %p\n' 2>/dev/null | sort -n | cut -d' ' -f2-)
+[ -z "$tmp" ] && tmp=$(find /var/log -maxdepth 1 -type f -name "$LOG_FALLBACK" -size -"$MAX_SIZE" -mtime -"$MAX_AGE_DAYS" -printf '%T@ %p\n' 2>/dev/null | sort -n | cut -d' ' -f2-)
+
+[ -z "$tmp" ] && echo "没有符合条件的日志文件" && exit 1
+
+# 反向过滤并输出最后 N 行
+zgrep -v -E -h -- "$filter_pattern" $tmp 2>/dev/null | tail -n "$TAIL_LINES"
+```
+
+### 对项目的价值
+
 - bootdiag 的失败规则表本质是白名单思路（命中即分类）
 - 可参考其「主机层减量 + 平台层检索」两层设计思想
 
@@ -88,23 +199,43 @@ journalctl -k             # 只看内核日志
 
 **核心知识点：soft lockup / hard lockup / hung task 三类必须分型。**
 
-| 类型 | 检测对象 | 典型日志 | 本质 |
-|------|---------|---------|------|
-| soft lockup | CPU 核 | `BUG: soft lockup - CPU#N stuck for Xs!` | 核被占住，中断仍开启 |
-| hard lockup | CPU 核 | `hard LOCKUP` | 中断关闭，NMI 唤不醒 |
-| hung task | 进程 | `INFO: task xxx blocked for more than 120s` | 进程睡死等锁/等 IO |
+### 三型对比
 
-**六类常见成因（soft lockup）：**
-1. 内核态死循环/驱动 bug（Call Trace 指向驱动函数）
-2. 临界区过大持自旋锁做重活
-3. 软中断/收包风暴（NET_RX 集中单核）
-4. 内存回收抖动（kswapd/kcompactd 高压）
-5. 网卡/光模块硬件异常（链路反复 up/down + 海量 RX dropped）
-6. 虚拟化 steal time 高（先看 mpstat %steal）
+| 类型 | 检测对象 | 典型日志 | 本质 | 表现 |
+|------|---------|---------|------|------|
+| soft lockup | CPU 核 | `BUG: soft lockup - CPU#N stuck for Xs! [线程:pid]` | 核被占住，中断仍开启 | 卡顿、超时，通常还能 SSH |
+| hard lockup | CPU 核 | `hard LOCKUP` | 中断关闭，NMI 唤不醒 | 机器可能完全无响应 |
+| hung task | 进程 | `INFO: task xxx blocked for more than 120s` | 进程睡死等锁/等 IO | 不是 CPU 问题 |
 
-**排查顺序：** Call Trace → CPU/steal 分布 → /proc/softirqs → ethtool 丢包 → 正常机对照
+### soft lockup 六类常见成因
 
-**已落地：** bootdiag.py 的 STARVATION 规则拆为 SOFT_LOCKUP / HARD_LOCKUP / HUNG_TASK 三条，nature 分别标 starvation / hard / waiting。
+| # | 成因 | 判定线索 | 排查手段 |
+|---|------|---------|---------|
+| ① | 内核态死循环 / 驱动 bug | Call Trace 指向驱动函数 | 看 Call Trace → 升级驱动/内核 |
+| ② | 临界区过大持自旋锁做重活 | 持锁期间做内存拷贝/等 IO | 代码审查：自旋锁临界区是否含耗时操作 |
+| ③ | 软中断 / 收包风暴 | NET_RX 软中断集中在单核暴涨 | `cat /proc/softirqs` 看 NET_RX 计数 |
+| ④ | 内存回收抖动 | kswapd/kcompactd 高压占核 | 内存吃紧时回收/规整页反复执行 |
+| ⑤ | 网卡 / 光模块硬件异常 | 链路反复 up/down + 海量 RX dropped | `dmesg` 找 Link down/up；`ethtool -S` 看丢包 |
+| ⑥ | 虚拟化 steal time 高 | vCPU 被宿主机长时间调度走 | **先看 `mpstat` 的 %steal** |
+
+### 排查顺序
+
+```
+Call Trace → CPU/steal 分布 → /proc/softirqs → ethtool 丢包计数 → 同集群正常机对照
+```
+
+**关键原则：** 量级差异比绝对值更有效（同集群正常机的 drop 计数作对照）。
+
+**禁忌：** 调大 `kernel.watchdog_thresh` 或设 `softlockup_panic=1` 只是调节报警行为，不是修复手段。
+
+### 已落地
+
+bootdiag.py 的 STARVATION 规则拆为三条：
+- `SOFT_LOCKUP`（nature=starvation）：六类成因 + 排查顺序 + Call Trace 提取 + 线程名自动推断
+- `HARD_LOCKUP`（nature=hard）：kdump 抓取现场
+- `HUNG_TASK`（nature=waiting）：IO await vs 等锁排查
+
+`_quantify_lockup()` 自动解析 CPU 编号/卡住时长/线程名/PID，提取 Call Trace 栈帧，按线程名推断六类成因（kswapd→④, migration→①/⑥, msgr→⑤, kworker→①）。
 
 ---
 
@@ -112,15 +243,57 @@ journalctl -k             # 只看内核日志
 
 **核心知识点：rm 删的是目录项（文件名），不是数据块。进程持有 fd 时空间不释放。**
 
-**根因：** `unlink` 只减链接计数，只要还有进程 open 着，inode 和数据块就保留。`du` 看不见（目录项没了），`df` 仍算已用。
+### 根因
 
-**定位：** `lsof +L1`（链接数 < 1 但仍打开）或 `ls -l /proc/*/fd/ | grep deleted`
+`unlink` 只减链接计数，只要还有进程 open 着，inode 和数据块就保留。
+`du` 看不见它（目录项没了），`df` 仍算已用。
 
-**热释放（不重启进程）：**
+### 定位
+
 ```bash
-: > /proc/<PID>/fd/<N>    # 截断已删句柄，空间立即释放
+# 方法 1：lsof（推荐）
+lsof +L1                    # 链接数 < 1 但仍打开的文件
+lsof | grep deleted         # 通用排查
+
+# 方法 2：直接翻 /proc（无需 lsof）
+ls -l /proc/*/fd/ | grep deleted
 ```
 
-**日常正确姿势：** `truncate -s 0 app.log` 或 `: > app.log`，不要 `rm` 正在写的日志。
+输出里关注：PID（持有进程号）、FD（文件描述符编号）、SIZE/OFF（占用大小）、NAME（末尾带 `(deleted)`）。
 
-**已落地：** auto_update.py 新增 `find_deleted_open_files()`，扫 /proc/*/fd 找 ` (deleted)` 后缀，只报告 + 建议截断，不自动动进程句柄。
+### 热释放（不重启进程）
+
+```bash
+# 截断已删句柄，空间立即释放，进程无感
+: > /proc/<PID>/fd/<N>
+# 等价写法
+truncate -s 0 /proc/<PID>/fd/<N>
+echo > /proc/<PID>/fd/<N>
+```
+
+进程手里的 fd 仍指向同一个 inode，后续写入照常进行，不会因文件「没了」而报错。
+
+### 日常正确姿势
+
+```bash
+# 清空内容而不是删文件
+truncate -s 0 app.log
+: > app.log
+# 不要 rm 正在写的日志
+```
+
+### logrotate 注意
+
+| 模式 | 做法 | 适用场景 |
+|------|------|---------|
+| create | 先改名旧日志，再让程序重开新文件 | 程序支持重开 |
+| copytruncate | 先复制再截断原文件 | 不能重启、不重读配置的程序 |
+
+> copytruncate 有一个很短的丢日志窗口（复制与截断之间）。
+
+### 已落地
+
+auto_update.py 新增：
+- `find_deleted_open_files()`：扫 /proc/*/fd 找 `(deleted)` 后缀
+- `release_deleted_open_file()`：热截断已删句柄
+- run_cleanup 报告输出可复制的截断命令
