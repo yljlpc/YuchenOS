@@ -386,6 +386,17 @@ class YuchenInstallerQt(QMainWindow):
         )
         self.body_layout.addWidget(lbl)
 
+        # 重新扫描按钮
+        rescan_row = QHBoxLayout()
+        rescan_btn = QPushButton("重新扫描 USB 设备")
+        rescan_btn.clicked.connect(self._rescan_peripherals)
+        rescan_row.addWidget(rescan_btn)
+        rescan_row.addStretch()
+        rescan_widget = QWidget()
+        rescan_widget.setLayout(rescan_row)
+        rescan_widget.setStyleSheet("background: transparent;")
+        self.body_layout.addWidget(rescan_widget)
+
         # 设备列表（点击展开详情）
         self._dev_list = QListWidget()
         self._dev_list.setMaximumHeight(180)
@@ -399,7 +410,8 @@ class YuchenInstallerQt(QMainWindow):
         for a in advices:
             risk = a.risk
             badge = {"high": "✗", "medium": "⚠", "ok": "✓", "low": "○"}.get(risk, "?")
-            text = f"  {badge}  {a.device.display_name}  [{a.status_text}]"
+            cls = a.device.class_text
+            text = f"  {badge}  {a.device.display_name}  [{a.status_text}]  ({cls})"
             item = QListWidgetItem(text)
             item.setForeground(QColor(risk_colors.get(risk, self._theme.values["fg_2"])))
             item.setData(Qt.UserRole, a)
@@ -409,7 +421,7 @@ class YuchenInstallerQt(QMainWindow):
         # 详情区
         self._dev_detail = QTextEdit()
         self._dev_detail.setReadOnly(True)
-        self._dev_detail.setMaximumHeight(200)
+        self._dev_detail.setMaximumHeight(260)
         self._dev_detail.setStyleSheet(
             f"background: {self._theme.values['surface_1']};"
             f" color: {self._theme.values['fg']};"
@@ -418,8 +430,13 @@ class YuchenInstallerQt(QMainWindow):
         if advices:
             self._dev_list.setCurrentRow(0)
 
+    def _rescan_peripherals(self) -> None:
+        """重新扫描 USB 设备并刷新列表。"""
+        self.w.scan_peripherals(force=True)
+        self._render()
+
     def _on_dev_select(self, row: int) -> None:
-        """设备选中时展示详情（风险/结论/可执行步骤/警告）。"""
+        """设备选中时展示详情（设备信息 + 接口类 + 库匹配 + 结论 + 步骤 + 警告）。"""
         if row < 0 or not hasattr(self, "_dev_list"):
             return
         item = self._dev_list.item(row)
@@ -428,20 +445,86 @@ class YuchenInstallerQt(QMainWindow):
         a = item.data(Qt.UserRole)
         if a is None:
             return
-        lines = [f"<b>{a.device.display_name}</b>"]
-        lines.append(f"VID:PID = {a.device.vid_pid}  |  风险等级：{a.status_text}")
-        if a.device.serial:
-            lines.append(f"序列号：{a.device.serial}")
+        v = self._theme.values
+        dev = a.device
+        lines = [f"<b>{dev.display_name}</b>"]
+
+        # --- 设备标识 ---
+        lines.append(f"VID:PID = {dev.vid_pid}")
+        if dev.manufacturer:
+            lines.append(f"厂商：{dev.manufacturer}")
+        if dev.product:
+            lines.append(f"产品：{dev.product}")
+        if dev.serial:
+            lines.append(f"序列号：{dev.serial}")
+        if dev.bus_num:
+            lines.append(f"USB 总线：{dev.bus_num}  设备号：{dev.device_num}")
+
+        # --- 接口类 ---
+        lines.append(f"接口类：{dev.class_text}")
+        if dev.is_vendor_specific_only:
+            lines.append('<span style="color: %s;">⚠ 全部接口为厂商自定义类（0xff）</span>' % v["warning"])
+
+        # --- 库匹配信息 ---
+        if a.entry is not None:
+            e = a.entry
+            lines.append("")
+            lines.append(f"<b>设备库匹配：</b>{e.vendor} {e.product}")
+            if e.projects:
+                lines.append(f"开源项目：{', '.join(e.projects)}")
+            if e.packages:
+                lines.append(f"安装包：{', '.join(e.packages)}")
+            if e.capabilities:
+                lines.append(f"支持能力：{', '.join(e.capabilities)}")
+            if e.note:
+                lines.append(f"备注：{e.note}")
+            if e.generic_id:
+                lines.append(
+                    '<span style="color: %s;">⚠ 通用芯片 ID，需核对序列号确认设备身份</span>'
+                    % v["warning"]
+                )
+            if e.broken:
+                lines.append(
+                    '<span style="color: %s;">✗ 上游标记为 broken，驱动会失败</span>'
+                    % v["danger"]
+                )
+            if e.unsafe:
+                lines.append(
+                    '<span style="color: %s;">⚠ 需实验性/unsafe flag 才能启用</span>'
+                    % v["warning"]
+                )
+
+        # --- 风险等级 ---
+        risk_colors = {
+            "high": v["danger"],
+            "medium": v["warning"],
+            "ok": v["success"],
+            "low": v["info"],
+        }
+        risk_c = risk_colors.get(a.risk, v["fg_2"])
+        lines.append(
+            f'<span style="color: {risk_c}; font-weight: bold;">'
+            f'风险等级：{a.status_text}</span>'
+        )
+
+        # --- 结论 ---
         lines.append("")
         lines.append(f"<b>结论：</b>{a.title}")
+
+        # --- 可执行步骤 ---
         if a.actions:
+            lines.append("")
             lines.append("<b>可执行步骤：</b>")
             for step in a.actions:
                 lines.append(f"  • {step}")
+
+        # --- 注意事项 ---
         if a.warnings:
+            lines.append("")
             lines.append("<b>注意事项：</b>")
             for w in a.warnings:
                 lines.append(f"  ⚠ {w}")
+
         self._dev_detail.setHtml("<br>".join(lines))
 
     def _page_install(self):

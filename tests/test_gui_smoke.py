@@ -13,6 +13,7 @@ tests/test_gui_smoke.py — Headless GUI 冒烟测试（PySide6 offscreen）
   8. 信号槽连接验证
   9. 磁盘页渲染（合成盘）
   10. 安装页命令预览（dry-run）
+  11. 外设详情页渲染（设备列表 + 详情展开 + 重新扫描）
 
 零外部依赖，合成数据驱动，不需要真实显示环境。
 运行：QT_QPA_PLATFORM=offscreen python3 tests/test_gui_smoke.py
@@ -243,6 +244,62 @@ def test_install_page_dryrun():
     print("[10] ✓ 安装页 dry-run + 同步安装到 DONE")
 
 
+def test_peripheral_page_render():
+    """[11] 外设详情页渲染（合成设备数据 + 详情展开 + 重新扫描）。"""
+    from unittest.mock import patch
+    from core.peripheral import PeripheralAdvice, UsbDevice
+    QApplication.instance() or QApplication(sys.argv)
+    win = YuchenInstallerQt(allow_write=False)
+    # 导航到 PERIPHERAL
+    from core.hardware import Disk
+    win.w.disks = [Disk(name="sdb", size_bytes=500_000_000_000)]
+    win.w._disks_loaded = True
+    for _ in range(7):  # WELCOME→...→PERIPHERAL
+        if win.w.stage == "DISK":
+            if hasattr(win, '_disk_vars') and win._disk_vars:
+                for name, cb in win._disk_vars.items():
+                    cb.setChecked(True)
+            win.w.target_disk = "sdb"
+            win.w.source_rootfs = "/yuchen/rootfs.img"
+        win._next()
+    assert win.w.stage == "PERIPHERAL", f"期望 PERIPHERAL，实际 {win.w.stage}"
+
+    # 注入合成外设数据
+    dev = UsbDevice(
+        vid="1234", pid="5678",
+        manufacturer="Corsair", product="K95 RGB",
+        serial="SN-001", bus_num="1", device_num="5",
+        interface_classes=[0x03, 0xff],
+    )
+    advice = PeripheralAdvice(
+        device=dev, risk="ok",
+        title="已有开源驱动 liquidctl 支持",
+        actions=["apt install liquidctl", "liquidctl -v list"],
+        warnings=["需确认固件版本 ≥ 1.3.2"],
+    )
+    with patch("core.wizard.peripheral.scan", return_value=[advice]):
+        win.w.scan_peripherals(force=True)
+    win._render()
+
+    # 验证设备列表有内容
+    assert hasattr(win, "_dev_list"), "_dev_list 缺失"
+    assert win._dev_list.count() == 1, f"设备列表应有 1 项，实际 {win._dev_list.count()}"
+    # 验证详情区有内容（自动选中第一项）
+    assert hasattr(win, "_dev_detail"), "_dev_detail 缺失"
+    html = win._dev_detail.toHtml()
+    assert "Corsair" in html, f"详情应含厂商名: {html}"
+    assert "1234:5678" in html, f"详情应含 VID:PID: {html}"
+    assert "liquidctl" in html, f"详情应含开源项目: {html}"
+    assert "apt install liquidctl" in html, f"详情应含安装步骤: {html}"
+    assert "固件版本" in html, f"详情应含注意事项: {html}"
+    assert "接口类" in html, f"详情应含接口类: {html}"
+
+    # 验证重新扫描按钮可点击
+    assert hasattr(win, "_rescan_peripherals"), "_rescan_peripherals 方法缺失"
+    win._rescan_peripherals()  # 不应崩溃
+    print("[11] ✓ 外设详情页渲染（设备列表 + 详情展开 + 重新扫描）")
+
+
 def main():
     tests = [
         test_qapp_creation,
@@ -255,6 +312,7 @@ def main():
         test_signal_connections,
         test_disk_page_render,
         test_install_page_dryrun,
+        test_peripheral_page_render,
     ]
     for t in tests:
         t()
