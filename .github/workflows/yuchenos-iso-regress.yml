@@ -749,6 +749,7 @@ jobs:
       # -------------------------------------------------------------------
       - name: Generate job summary
         if: always()
+        continue-on-error: true
         env:
           RESULT: ${{ steps.regress.outputs.result }}
           MODE: ${{ steps.download.outputs.mode }}
