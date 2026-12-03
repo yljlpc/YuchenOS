@@ -993,3 +993,142 @@ static ssize_t my_read(struct file *filp, char __user *buf,
 | 层级依赖（父等待子） | `core/bootdiag.py` 启动诊断链 | 父阶段等待所有子阶段完成，级联效应相同 |
 | runtime_idle 回调决策 | `core/irqdiag.py` 快照 delta | 条件判断后决定是否执行，类似中断诊断的两次快照判定 |
 | autosuspend 延迟防抖 | `core/software_sync.py` 冲突检测 | 避免频繁触发，延迟窗口内合并操作 |
+
+---
+
+## 15. CMA 连续内存分配器（来源：一口吃懂硬件）
+
+### 为什么需要 CMA
+
+许多硬件设备（摄像头、GPU、视频解码器）没有 IOMMU，要求**物理地址连续**的大块内存来存放图像/视频流。
+
+| 方案 | 问题 |
+|------|------|
+| 启动时预留固定内存 | 设备不工作时内存浪费 |
+| 运行后动态申请 | 内存碎片化 → 大块连续内存申请不到 |
+
+**CMA 的核心思想：平时借给系统用，关键时刻归还给硬件。**
+
+### 核心原理
+
+提前划出一块可供连续分配的物理内存区域：
+- **平时**：允许内核将空闲页用于可迁移的普通内存分配
+- **关键时刻**：迁移这些页面，腾出连续空间给硬件
+
+### 三种配置方式
+
+#### 1. 内核启动参数
+
+```
+cma=256M              # 默认 CMA 区域 256MB
+cma=256M@0x40000000   # 指定起始地址（受物理布局限制）
+```
+
+#### 2. 设备树配置（ARM SoC 常见）
+
+```
+/ {
+    reserved-memory {
+        #address-cells = <2>;
+        #size-cells = <2>;
+        ranges;
+        linux_cma: linux-cma {
+            compatible = "shared-dma-pool";   // 共享保留内存池
+            reusable;                          // 允许重复利用
+            size = <0x00x10000000>;           // 256 MiB
+            alignment = <0x00x2000>;
+            linux,cma-default;                // 指定为默认 CMA 区域
+        };
+    };
+};
+```
+
+#### 3. 内核配置
+
+```bash
+grep -E 'CONFIG_CMA=|CONFIG_DMA_CMA=|CONFIG_CMA_SIZE' /boot/config-$(uname -r)
+```
+
+| 选项 | 作用 |
+|------|------|
+| `CONFIG_CMA` | 启用 CMA 基础支持 |
+| `CONFIG_DMA_CMA` | 启用 DMA 连续内存分配 |
+| `CONFIG_CMA_SIZE_MBYTES` | 默认 CMA 区域大小 |
+
+### 驱动 Demo
+
+设备树：64MB CMA 区域
+
+```
+/ {
+    reserved-memory {
+        #address-cells = <2>;
+        #size-cells = <2>;
+        ranges;
+        demo_cma: cma-demo {
+            compatible = "shared-dma-pool";
+            reusable;
+            size = <0x00x04000000>;       // 64 MB
+            alignment = <0x00x00400000>;  // 4 MB 对齐
+        };
+    };
+    cma_demo {
+        compatible = "demo,cma-test";
+        memory-region = <&demo_cma>;     // 关联 CMA 区域
+        dma-coherent;
+        status = "okay";
+    };
+};
+```
+
+驱动核心流程：
+
+```c
+/* 1. 设置 DMA 寻址能力 */
+dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
+
+/* 2. 关联设备树中的 reserved-memory */
+of_reserved_mem_device_init(dev);
+
+/* 3. 申请 4MB DMA 一致性内存 */
+cpu_addr = dma_alloc_coherent(dev, size, &dma_handle, GFP_KERNEL);
+
+/* 4. CPU 写入测试数据 */
+buffer = cpu_addr;
+for (i = 0; i < 16; i++)
+    buffer[i] = 0x12340000 + i;
+
+/* 5. 验证 + 释放 */
+dma_free_coherent(dev, size, cpu_addr, dma_handle);
+of_reserved_mem_device_release(dev);
+```
+
+### 关键 API
+
+| 函数 | 作用 |
+|------|------|
+| `dma_alloc_coherent()` | 分配 DMA 一致性内存（CPU 虚拟地址 + DMA 物理地址） |
+| `dma_free_coherent()` | 释放 DMA 一致性内存 |
+| `dma_set_mask_and_coherent()` | 设置设备 DMA 寻址位宽 |
+| `of_reserved_mem_device_init()` | 关联设备树 reserved-memory 节点 |
+| `of_reserved_mem_device_release()` | 解除关联 |
+
+### 常见坑
+
+| 坑 | 表现 | 后果 |
+|----|------|------|
+| CMA 区域太小 | 大块 DMA 分配失败 | 摄像头/GPU 无法工作 |
+| 设备树缺 `memory-region` | 驱动走不到 CMA | 回退到 Buddy 分配，大块申请失败 |
+| 忘记 `dma_free_coherent` | 内存泄漏 | CMA 区域耗尽 |
+| `dma_set_mask` 与硬件不匹配 | 地址截断 | DMA 传输数据损坏 |
+| CMA 区域碎片化严重 | 分配延迟高 | 实时性差的设备卡顿 |
+
+### 与 YuchenOS 的关联
+
+| CMA 知识点 | 项目融入 | 说明 |
+|-----------|---------|------|
+| 连续内存需求 vs 碎片化 | `core/bootdiag.py` 健康度判定 | 类似「系统引导需要连续资源但碎片化」的诊断逻辑 |
+| 预留 vs 动态分配权衡 | `core/auto_update.py` 清理策略 | 类似「预留固定空间 vs 动态回收」的资源管理 |
+| dma_alloc_coherent 配对释放 | `core/install.py` lsm_preflight | 资源获取/释放必须配对，与锁的获取/释放同理 |
+| CMA 区域大小配置 | `core/software_sync.py` 关键包识别 | 类似「关键包预留 vs 普通包动态」的资源分级 |
+| 设备树 memory-region 关联 | `core/peripheral.py` VID:PID 匹配 | 设备树属性绑定 ↔ USB 设备匹配的逻辑类比 |
