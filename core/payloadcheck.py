@@ -134,9 +134,11 @@ class TruncationVerdict:
 
     @property
     def is_fatal(self) -> bool:
+        """是否为致命截断（缺失区覆盖已分配数据，verdict 为 FATAL_TRUNCATION）。"""
         return self.verdict == "FATAL_TRUNCATION"
 
     def to_dict(self) -> dict:
+        """序列化 TruncationVerdict 为字典（附带 is_fatal 判定，供 JSON 输出）。"""
         d = asdict(self)
         d["is_fatal"] = self.is_fatal
         return d

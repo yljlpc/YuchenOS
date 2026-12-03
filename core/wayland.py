@@ -274,6 +274,7 @@ class WaylandProbe:
 
     @property
     def verdict_cn(self) -> str:
+        """就绪度结论的中文说明（READY/DEGRADED/BLOCKED/UNKNOWN 的语义化文案）。"""
         return {
             "READY": "就绪",
             "DEGRADED": "可用但有降级项",
@@ -282,6 +283,7 @@ class WaylandProbe:
         }.get(self.verdict, self.verdict)
 
     def to_dict(self) -> dict:
+        """把探测结果序列化成 dict（blockers 递归转 dict）。"""
         return {
             "verdict": self.verdict,
             "verdict_cn": self.verdict_cn,
@@ -347,6 +349,7 @@ def probe(root: str = "/") -> WaylandProbe:
 # 渲染
 # ---------------------------------------------------------------------------
 def format_report(p: WaylandProbe) -> str:
+    """把探测结果渲染成人类可读报告（组件齐备度/阻塞点/结论）。"""
     L: list[str] = []
     bar = "=" * 62
     L.append(bar)
@@ -390,6 +393,10 @@ def format_report(p: WaylandProbe) -> str:
 # CLI: python3 -m core.wayland [--root=/]
 # ---------------------------------------------------------------------------
 def main(argv: Iterable[str] | None = None) -> int:
+    """CLI 入口：解析参数后按 --json/--shell/文本输出就绪度探测结果。
+
+    退出码：0=就绪 1=降级 2=阻塞/未知。
+    """
     import argparse
     import shlex
 

@@ -216,6 +216,7 @@ def main(argv=None):
     )
 
     def cb(downloaded, total, done):
+        """进度回调：打印百分比/已下载量，下载完成时提示。"""
         if total > 0:
             pct = downloaded * 100 // total
             print(f"\r[{pct:3d}%] {downloaded // 1024 // 1024}MB / {total // 1024 // 1024}MB", end="", flush=True)

@@ -85,6 +85,7 @@ class KernelSyncReport:
 
     @property
     def severity(self) -> str:
+        """按判定结果映射风险等级：INCOMPATIBLE→HIGH，READY→LOW，其余 MEDIUM。"""
         if self.verdict == "READY":
             return "LOW"
         if self.verdict == "INCOMPATIBLE":

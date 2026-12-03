@@ -80,9 +80,11 @@ class ColdCandidate:
     system_dir: bool             # 是否落在受保护系统目录
 
     def age_days(self, now: float) -> float:
+        """距最后活跃的天数（now 为当前时间戳，负值钳到 0）。"""
         return max(0.0, (now - self.last_active) / 86400.0)
 
     def to_dict(self) -> dict:
+        """返回候选项的字典（path/size/last_active/source/system_dir）。"""
         return asdict(self)
 
 
@@ -110,6 +112,7 @@ class ColdReport:
         return sum(c.size for c in self.candidates if c.system_dir)
 
     def to_dict(self) -> dict:
+        """返回 ColdReport 字典，附 total_reclaimable_bytes / protected_bytes。"""
         d = asdict(self)
         d["total_reclaimable_bytes"] = self.total_reclaimable_bytes
         d["protected_bytes"] = self.protected_bytes
@@ -252,6 +255,7 @@ def top_candidates(rep: ColdReport, n: int = 20) -> list[ColdCandidate]:
 # 报告 / CLI
 # ---------------------------------------------------------------------------
 def _human(n: float) -> str:
+    """字节数转人类可读单位（B/K/M/G/T，1024 进制）。"""
     for unit in ("B", "K", "M", "G", "T"):
         if n < 1024:
             return f"{n:.0f}{unit}"
@@ -302,6 +306,7 @@ def format_report(rep: ColdReport, top: int = 20) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """CLI 入口：python3 -m core.colddata <root> [--days N] [--top N] [--json]。"""
     ap = argparse.ArgumentParser(
         description="rootfs 冷数据探测（又大 + 很久没碰；只读不删）")
     ap.add_argument("root", help="要扫描的 rootfs / 目录")

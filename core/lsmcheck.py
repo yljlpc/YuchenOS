@@ -77,6 +77,7 @@ class LsmCheckReport:
 
     @property
     def severities(self) -> list[str]:
+        """所有 findings 的严重级别列表（high / warning / info），顺序与 findings 一致。"""
         return [f["severity"] for f in self.findings]
 
     def to_dict(self) -> dict:
@@ -204,6 +205,7 @@ def _split_list(values: list) -> list[str]:
 
 
 def _dedup(seq: list[str]) -> list[str]:
+    """去重并保留首次出现顺序，同时 strip 空白、丢弃空串。"""
     seen: set = set()
     out: list[str] = []
     for x in seq:
@@ -216,6 +218,7 @@ def _dedup(seq: list[str]) -> list[str]:
 
 def _finding(rep: LsmCheckReport, kind: str, severity: str,
              summary: str, detail: str = "") -> None:
+    """向报告追加一条告警；severity 为 high/warning 时把 rep.ok 置 False。"""
     rep.findings.append({
         "kind": kind,
         "severity": severity,   # high / warning / info
@@ -253,6 +256,7 @@ def format_report(rep: LsmCheckReport) -> str:
 
 
 def _shell_contract(rep: LsmCheckReport) -> None:
+    """以 KEY=VALUE 形式打印报告契约，供 CI / 脚本消费。"""
     print(f"CMDLINE={rep.cmdline}")
     print(f"ACTIVE={rep.active or '-'}")
     print(f"OK={1 if rep.ok else 0}")

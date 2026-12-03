@@ -104,6 +104,7 @@ class Finding:
     evidence: list[tuple[int, str]] = field(default_factory=list)
 
     def to_dict(self) -> dict:
+        """把结论序列化成 dict（evidence 行号/原文转成可 JSON 化的结构）。"""
         return {
             "code": self.code, "title": self.title, "severity": self.severity,
             "advice": self.advice,
@@ -124,6 +125,7 @@ class TimingReport:
 
     @property
     def verdict_cn(self) -> str:
+        """判定结果的中文说明（HEALTHY/DEGRADED/BROKEN/UNKNOWN 的语义化文案）。"""
         return {
             "HEALTHY": "健康",
             "DEGRADED": "降级（时间精度受损）",
@@ -140,6 +142,7 @@ class TimingReport:
         return [f for f in self.findings if f.severity == "warn"]
 
     def to_dict(self) -> dict:
+        """把整份报告序列化成 dict（findings 递归转 dict）。"""
         return {
             "source": self.source,
             "lines": self.lines,
@@ -153,6 +156,11 @@ class TimingReport:
 
 
 def _extract_events(lines: list[str]) -> list[TimingEvent]:
+    """从 dmesg 文本行中提取时间子系统相关事件。
+
+    识别 clocksource 切换/注册/不稳定、watchdog 跳过、hrtimer 中断、
+    skew 等事件，返回带行号与原始行的 TimingEvent 列表。
+    """
     evs: list[TimingEvent] = []
     for idx, raw in enumerate(lines, 1):
         clean = _strip_ansi(raw)
@@ -299,11 +307,13 @@ def diagnose(text: str, source: str = "") -> TimingReport:
 
 
 def diagnose_file(path: str) -> TimingReport:
+    """读取 dmesg/串口日志文件并诊断时间子系统状态。"""
     with open(path, encoding="utf-8", errors="replace") as f:
         return diagnose(f.read(), source=path)
 
 
 def format_report(rep: TimingReport, max_evidence: int = 6) -> str:
+    """把报告渲染成人类可读文本（max_evidence 控制每条结论最多引用几行证据）。"""
     L: list[str] = []
     bar = "=" * 68
     L.append(bar)
@@ -347,10 +357,12 @@ def format_report(rep: TimingReport, max_evidence: int = 6) -> str:
 
 
 def to_json(rep: TimingReport) -> str:
+    """把报告序列化成缩进 2 的 JSON 字符串。"""
     return json.dumps(rep.to_dict(), ensure_ascii=False, indent=2)
 
 
 def _shell_contract(rep: TimingReport) -> dict:
+    """导出供 bash eval 的 KEY=VAL 契约（判定/当前时间源/不稳定源/各级 finding 计数）。"""
     return {
         "TIMING_VERDICT": rep.verdict,
         "TIMING_CURRENT": rep.current_clocksource or "-",
@@ -362,6 +374,10 @@ def _shell_contract(rep: TimingReport) -> dict:
 
 
 def main(argv: Iterable[str] | None = None) -> int:
+    """CLI 入口：解析参数后按 --json/--shell/文本输出诊断结果。
+
+    退出码：0=健康 1=降级 2=损坏 3=证据不足。
+    """
     import argparse
     import shlex
 

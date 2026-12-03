@@ -45,6 +45,7 @@ class AbiPreflight:
     note: str = ""
 
     def to_dict(self) -> dict:
+        """序列化 AbiPreflight 为字典（供 JSON 输出）。"""
         return asdict(self)
 
 
@@ -113,6 +114,7 @@ class LsmPreflight:
     note: str = ""
 
     def to_dict(self) -> dict:
+        """序列化 LsmPreflight 为字典（供 JSON 输出）。"""
         return asdict(self)
 
 
@@ -251,6 +253,10 @@ def _copy_cmds(plan: InstallPlan) -> list[str]:
 
 
 def _grub_cmds(plan: InstallPlan) -> list[str]:
+    """生成引导器安装命令序列（grub-install + grub-mkconfig）。
+
+    UEFI 模式装到 EFI 分区，BIOS 模式装到目标根分区（MBR）。
+    """
     # 构建内核命令行：若加密需在 root= 前注入 cryptdevice
     cmdline_extra = ""
     if plan.encrypted and plan.luks_uuid:
@@ -276,6 +282,10 @@ def _grub_cmds(plan: InstallPlan) -> list[str]:
 
 
 def _config_cmds(plan: InstallPlan) -> list[str]:
+    """生成 chroot 后的系统配置命令序列（创建首个用户、设置默认启动目标）。
+
+    启用 LUKS 加密时，额外导出 header 备份并生成 recovery key。
+    """
     mnt = "/mnt/yuchen-install/root"
     cmds = [
         f"ln -sf /lib/systemd/systemd {mnt}/sbin/init",

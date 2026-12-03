@@ -252,6 +252,7 @@ class TaskSample:
 
     @property
     def cpu_ticks(self) -> int:
+        """该任务累计消耗的 CPU 时间（utime+stime，clock ticks）。"""
         return self.utime + self.stime
 
 
@@ -285,6 +286,7 @@ class PerfReport:
     # -- 便捷属性 --
     @property
     def has_data(self) -> bool:
+        """是否拿到了任何证据（perf 事件/热点符号/任务采样任一非空）。"""
         return bool(self.events or self.hotspots or self.rounds)
 
     @property
@@ -333,6 +335,7 @@ class PerfReport:
         return out
 
     def to_dict(self) -> dict:
+        """把报告序列化成 dict（hotspots 取 top 5，evidence 行号/原文转成可 JSON 化的结构）。"""
         return {
             "verdict": self.verdict,
             "verdict_cn": self.verdict_cn,
@@ -357,6 +360,7 @@ class PerfReport:
 
     @property
     def verdict_cn(self) -> str:
+        """判定结论的中文说明（CPU_BOUND/STARVED/IO_WAIT/IDLE/NO_DATA 的语义化文案）。"""
         return {
             "CPU_BOUND": "烧 CPU（进程真的在算）",
             "STARVED": "等 CPU（可运行但没拿到时间片，待确认）",
@@ -596,6 +600,7 @@ def _decide(rep: PerfReport) -> None:
 # 渲染
 # ---------------------------------------------------------------------------
 def format_report(rep: PerfReport, max_evidence: int = 8) -> str:
+    """把报告渲染成人类可读文本（形态判定、判定依据、热点符号与数据问题）。"""
     L: list[str] = []
     bar = "=" * 62
     L.append(bar)
@@ -649,6 +654,7 @@ def format_report(rep: PerfReport, max_evidence: int = 8) -> str:
 
 
 def to_json(rep: PerfReport) -> str:
+    """把报告序列化成缩进 2 的 JSON 字符串。"""
     return json.dumps(rep.to_dict(), ensure_ascii=False, indent=2)
 
 
@@ -656,6 +662,10 @@ def to_json(rep: PerfReport) -> str:
 # CLI: python3 -m core.perfanalyze --stat=... --report=... --proc=...
 # ---------------------------------------------------------------------------
 def main(argv: Iterable[str] | None = None) -> int:
+    """CLI 入口：读取 --stat/--report/--proc 三类来源后按 --json/--shell/文本输出。
+
+    退出码：0=健康形态 1=待确认/异常 2=无数据。
+    """
     import argparse
     import shlex
     import sys

@@ -90,9 +90,11 @@ class PackCheckVerdict:
 
     @property
     def is_over(self) -> bool:
+        """是否超出介质容量（verdict 为 OVER_CAPACITY，打包后会被截断）。"""
         return self.verdict == "OVER_CAPACITY"
 
     def to_dict(self) -> dict:
+        """序列化 PackCheckVerdict 为字典（附带 is_over 判定，供 JSON 输出）。"""
         d = asdict(self)
         d["is_over"] = self.is_over
         return d

@@ -94,6 +94,7 @@ class TraceEvent:
 
     @property
     def ts_str(self) -> str:
+        """时间戳的展示格式（保留 6 位小数 + s 后缀）。"""
         return f"{self.timestamp:.6f}s"
 
 
@@ -110,6 +111,7 @@ class Pairing:
 
     @property
     def wait_ms(self) -> float:
+        """等待时长换算成毫秒（wait_seconds × 1000）。"""
         return self.wait_seconds * 1000.0
 
 
@@ -228,6 +230,7 @@ class TraceReport:
 
     @property
     def verdict_cn(self) -> str:
+        """判定结论的中文说明（HEALTHY/STARVED/WAITING/NO_DATA 的语义化文案）。"""
         return {
             "HEALTHY": "调度正常",
             "STARVED": "存在调度饥饿",
@@ -236,6 +239,7 @@ class TraceReport:
         }.get(self.verdict, self.verdict)
 
     def to_dict(self) -> dict:
+        """把报告序列化成 dict（starved_pids/never_scheduled/pairings 均转成可 JSON 化的结构）。"""
         return {
             "source": self.source,
             "total_lines": self.total_lines,
@@ -504,6 +508,7 @@ def format_report(rep: TraceReport, max_rows: int = 15) -> str:
 
 
 def to_json(rep: TraceReport) -> str:
+    """把报告序列化成缩进 2 的 JSON 字符串。"""
     return json.dumps(rep.to_dict(), ensure_ascii=False, indent=2)
 
 
@@ -511,6 +516,10 @@ def to_json(rep: TraceReport) -> str:
 # CLI: python3 -m core.traceanalyze <trace-report.txt>
 # ---------------------------------------------------------------------------
 def main(argv=None) -> int:
+    """CLI 入口：解析参数后按 --json/--shell/文本输出调度分析结果。
+
+    退出码：0=健康 1=有等待 2=有饥饿 3=无数据。
+    """
     import argparse
     import os
     import sys

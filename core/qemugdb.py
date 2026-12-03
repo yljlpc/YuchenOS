@@ -47,6 +47,7 @@ class GdbStubConfig:
     stop_at_start: bool = True   # -S：首指令停，交给 gdb 控制
 
     def qemu_args(self) -> list[str]:
+        """生成 QEMU 侧 gdbstub 参数：`-gdb tcp::<port>`，stop_at_start 时追加 `-S`。"""
         # QEMU gdbstub 监听语法：-s 等价于 -gdb tcp::1234（**两个**冒号：
         # "tcp" + 协议分隔":" + 空host + port分隔":" + 端口）。写成三冒号会连不上。
         args = ["-gdb", f"tcp::{self.gdb_port}"]
@@ -71,6 +72,7 @@ class CrashDump:
     evidence: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
+        """把崩溃 dump 归类结果转成可 JSON 序列化的 dict。"""
         return asdict(self)
 
 

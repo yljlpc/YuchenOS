@@ -160,10 +160,12 @@ def _read_elf_sections(data: bytes) -> list[_Section]:
 
 
 def _read_strtab(data: bytes, sec: _Section) -> bytes:
+    """按节头 offset/size 从 ELF 数据中切出字符串表（strtab）原始字节。"""
     return data[sec.offset: sec.offset + sec.size]
 
 
 def _str_at(strtab: bytes, idx: int) -> str:
+    """取 strtab 中 idx 处的以 NUL 结尾字符串；越界或找不到 NUL 时返回 ''。"""
     if idx >= len(strtab):
         return ""
     end = strtab.find(b"\x00", idx)

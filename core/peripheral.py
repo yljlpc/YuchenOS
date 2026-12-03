@@ -94,6 +94,7 @@ class UsbDevice:
 
     @property
     def vid_pid(self) -> str:
+        """USB 厂商/产品 ID 组合串，形如 "1234:5678"。"""
         return f"{self.vid}:{self.pid}"
 
     @property
@@ -135,10 +136,12 @@ class PeripheralAdvice:
 
     @property
     def needs_action(self) -> bool:
+        """是否需要用户采取行动（ok/medium/high 风险均需处理，low 无需）。"""
         return self.risk in ("ok", "medium", "high")
 
     @property
     def status_text(self) -> str:
+        """风险等级对应的中文状态文案（供 GUI 状态条展示）。"""
         return {
             "ok": "已有开源驱动",
             "low": "内核已支持",

@@ -708,6 +708,7 @@ class StageHit:
 
     @property
     def ts_str(self) -> str:
+        """时间戳的可读字符串：有则为 `4.055797s`，无则为占位 `——`。"""
         return f"{self.timestamp:10.6f}s" if self.timestamp is not None else "       —— "
 
 
@@ -724,6 +725,7 @@ class Diagnosis:
 
     @property
     def nature_cn(self) -> str:
+        """失败性质的中文表述（如 waiting → 等条件）。"""
         return {
             "waiting": "等条件",
             "starvation": "抢不到 CPU",
@@ -754,11 +756,13 @@ class BootReport:
 
     @property
     def missing_stages(self) -> list[Stage]:
+        """按规则表顺序返回日志中未命中的阶段（日志没走到那里）。"""
         got = {h.stage.name for h in self.hits}
         return [s for s in self.rules if s.name not in got]
 
     @property
     def hard_failures(self) -> list[Diagnosis]:
+        """性质为 hard（硬失败）的失败结论列表。"""
         return [d for d in self.diagnoses if d.nature == "hard"]
 
     @property
@@ -849,6 +853,7 @@ class BootReport:
 
     @property
     def health_cn(self) -> str:
+        """健康度判定的中文表述（如 HEALTHY → 健康）。"""
         return {
             "HEALTHY": "健康",
             "DEGRADED": "引导完成但系统不健康",
@@ -858,6 +863,7 @@ class BootReport:
         }.get(self.health, self.health)
 
     def to_dict(self) -> dict:
+        """转成可 JSON 序列化的字典：健康度 + 阶段时间线 + 失败诊断等。"""
         return {
             "log_path": self.log_path,
             "total_lines": self.total_lines,
@@ -909,6 +915,7 @@ _SECTOR_RE = re.compile(r"sector=(\d+).*limit=(\d+)")
 
 
 def _parse_timestamp(line: str) -> float | None:
+    """从日志行首解析内核时间戳（`[    4.055797]` → 4.055797），无则 None。"""
     m = _TS_RE.match(line)
     return float(m.group(1)) if m else None
 
@@ -1329,6 +1336,10 @@ def to_json(rep: BootReport) -> str:
 # CLI: python3 -m core.bootdiag <serial.log>
 # ---------------------------------------------------------------------------
 def main(argv: Iterable[str] | None = None) -> int:
+    """CLI 入口：python3 -m core.bootdiag <serial.log> [--platform x86|l4t]。
+
+    退出码：0=健康，1=非致命失败（含软告警），2=有硬失败。
+    """
     import argparse
     import shlex
 

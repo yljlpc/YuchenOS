@@ -74,9 +74,11 @@ class IrqSource:
 
     @property
     def is_smp_internal(self) -> bool:
+        """是否 SMP 内部中断（NMI/LOC/RES 等非设备中断，行尾无 device）。"""
         return self.name in NON_DEVICE_IRQ_NAMES and not self.device
 
     def to_dict(self) -> dict:
+        """序列化 IrqSource 为字典（供 JSON 输出）。"""
         return asdict(self)
 
 
@@ -101,6 +103,7 @@ class IrqReport:
     sources: list[dict] = field(default_factory=list)   # 各源摘要（json 友好）
 
     def to_dict(self) -> dict:
+        """序列化 IrqReport 为字典（供 JSON 输出）。"""
         return asdict(self)
 
 

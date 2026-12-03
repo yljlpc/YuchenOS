@@ -96,6 +96,7 @@ class ProbeResult:
     rootfs: str = ""
 
     def to_dict(self) -> dict:
+        """返回探测原始证据的字典（TPM/eBPF/工具/guard 钩子等字段）。"""
         return asdict(self)
 
 
@@ -115,6 +116,7 @@ class ShirudoReadiness:
         return self.verdict in ("NOT_SHIPPED", "NO_TPM", "NO_PATCHED_KERNEL")
 
     def to_dict(self) -> dict:
+        """返回判定结果的字典，附 is_hard_gap（是否硬缺口）。"""
         d = asdict(self)
         d["is_hard_gap"] = self.is_hard_gap
         return d
@@ -321,6 +323,10 @@ def shell_env(rep: ShirudoReadiness) -> str:
 # CLI
 # ---------------------------------------------------------------------------
 def main(argv: list[str] | None = None) -> int:
+    """CLI 入口：python3 -m core.shirudo [rootfs] [--shell] [--confirm-*]。
+
+    退出码：1 = 硬缺口（NOT_SHIPPED/NO_TPM/NO_PATCHED_KERNEL），0 = PARTIAL/READY。
+    """
     import argparse
     ap = argparse.ArgumentParser(prog="python3 -m core.shirudo",
                                  description="Shirudo 就绪度检查器（零依赖）")

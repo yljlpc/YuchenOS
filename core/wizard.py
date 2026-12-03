@@ -53,6 +53,7 @@ class Wizard:
 
     # ---- 导航 ----
     def next(self) -> str:
+        """进入下一阶段：先校验当前阶段，通过则推进并返回新阶段名。"""
         # 纯导航：不做硬件重扫（避免每次"下一步"都重新 detect，
         # 也避免冲掉会话内已建立/注入的 disks 状态）。
         # 硬件刷新由 GUI 在进入磁盘相关页面时显式调用 _refresh()。
@@ -62,15 +63,18 @@ class Wizard:
         return self.stage
 
     def back(self) -> str:
+        """回退到上一阶段（不校验），返回新阶段名。"""
         idx = STAGES.index(self.stage)
         self.stage = STAGES[max(idx - 1, 0)]
         return self.stage
 
     def stage_index(self) -> int:
+        """返回当前阶段在 STAGES 中的下标。"""
         return STAGES.index(self.stage)
 
     # ---- 数据 ----
     def _refresh(self) -> None:
+        """重新探测磁盘并刷新会话内的 disks 状态（供 GUI 进入磁盘页时调用）。"""
         self.disks = hardware.detect()
         self._disks_loaded = True
         # 依硬件判定 boot_mode（存在可写 EFI 盘则 UEFI，否则 BIOS）
@@ -79,6 +83,7 @@ class Wizard:
             pass
 
     def usable_disks(self) -> list[hardware.Disk]:
+        """返回未被护栏拦截（可用作安装目标）的磁盘列表。"""
         return [d for d in self.disks if d.usable()]
 
     def scan_peripherals(self, force: bool = False) -> list:
@@ -104,6 +109,7 @@ class Wizard:
 
     # ---- 校验（进入下一阶段的门槛）----
     def validate(self) -> bool:
+        """校验当前阶段是否满足进入下一阶段的门槛，错误写入 self.errors。"""
         self.errors = []
         if self.stage == "DISK":
             if not self.target_disk:
@@ -167,6 +173,7 @@ class Wizard:
         return not self.errors
 
     def summary(self) -> dict:
+        """汇总向导当前状态与安装报告（供最终报告 / GUI 展示）。"""
         rep = install.report(self.ip) if self.ip else {}
         return {
             "stage": self.stage,

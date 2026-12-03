@@ -177,6 +177,7 @@ def parse_udev_kmod_rule(rules_dir: str = "/usr/lib/udev/rules.d") -> bool:
 # ---------------------------------------------------------------------------
 def _finding(rep: LinkReport, kind: str, summary: str, detail: str = "",
              severity: str = "info") -> None:
+    """向报告追加一条链路判定结论（kind / summary / detail / severity）。"""
     rep.findings.append({"kind": kind, "summary": summary,
                          "detail": detail, "severity": severity})
 
@@ -296,6 +297,7 @@ def usb_modalias(vid: str, pid: str,
     未知字段填 `*`（与 modules.alias 里未指定字段输出 `*` 一致）。
     """
     def g(v: str, default: str = "*") -> str:
+        """取字段值：空串或 `*` 时回退到 default（USB 场景 default='*'）。"""
         return v if v and v != "*" else default
     return (f"usb:v{g(vid, '0000')}p{g(pid, '0000')}"
             f"d{g(bcd_device)}dc{g(dc)}dsc{g(sc)}dp{g(dp)}"
@@ -322,6 +324,7 @@ def pci_modalias(vid: str, did: str,
     匹配时 fnmatch 区分大小写，务必保持与 modules.alias 里的写法一致。
     """
     def g(v: str, default: str = "*") -> str:
+        """取字段值：空串或 `*` 时回退到 default，并转大写（PCI 字段大写）。"""
         return v.upper() if v and v != "*" else default
     return (f"pci:v{g(vid, '0000')}Dd{g(did, '0000')}"
             f"sv{g(svid, '0000')}sd{g(sdid, '0000')}")

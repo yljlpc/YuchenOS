@@ -78,6 +78,7 @@ class AutoUpdateReport:
 
     @property
     def severity(self) -> str:
+        """按判定结果映射风险等级：FAILED→HIGH，UPDATED→MEDIUM，其余 LOW。"""
         if self.verdict == "FAILED":
             return "HIGH"
         if self.verdict == "UPDATED":

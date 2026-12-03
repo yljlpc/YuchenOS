@@ -81,6 +81,7 @@ class SoftwareSyncReport:
 
     @property
     def severity(self) -> str:
+        """按判定与关键包情况映射风险等级：关键包升级或不兼容→HIGH，READY→LOW，其余 MEDIUM。"""
         if self.verdict == "READY" and self.critical_updates:
             return "HIGH"
         if self.verdict == "INCOMPATIBLE":

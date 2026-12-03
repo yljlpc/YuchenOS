@@ -40,6 +40,7 @@ class Partition:
     label: str = ""
 
     def to_dict(self) -> dict:
+        """序列化为 dict（供 JSON 输出 / GUI 展示）。"""
         return asdict(self)
 
 
@@ -63,6 +64,7 @@ class Disk:
         return not (self.is_system_disk or self.is_media_disk or self.is_in_use)
 
     def to_dict(self) -> dict:
+        """序列化为 dict（供 JSON 输出 / GUI 展示）。"""
         return asdict(self)
 
 
