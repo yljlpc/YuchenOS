@@ -1,9 +1,9 @@
-# 「Linux（网络）」专辑知识归类（CodeYP2019）
+# 「Linux（网络）」专辑知识归类（CodeYP2019 + 一口吃懂硬件）
 
-> 来源：微信专辑「Linux（网络）」（CodeYP2019，14 讲）
+> 来源：微信专辑「Linux（网络）」（CodeYP2019，14 讲）+ 微信公众号「一口吃懂硬件」
 > 提取日期：2026-12-03
-> 归类原则：只保存与 YuchenOS 安装器网络模块（core/network.py）直接相关的知识点
-> 注意：API 分页 broken（offset 无效），只拿到前 10 讲标题，第 11-14 讲需微信客户端查看
+> 归类原则：只保存与 YuchenOS 安装器/诊断模块直接相关的知识点
+> 注意：CodeYP2019 专辑 API 分页 broken（offset 无效），只拿到前 10 讲标题，第 11-14 讲需微信客户端查看
 
 ---
 
@@ -746,3 +746,250 @@ delay = min(base × 2^attempt, maxDelay) + random_jitter
 | 心跳保活 | 下载完整性校验 | TCP 连接存在≠数据完整 |
 | 会话策略 | chunk 下载断点续传 | 网络中断后从中断处继续 |
 | 幂等处理 | SHA256 校验 | 重试后验证数据完整性 |
+
+---
+
+## 13. SPI 子系统架构（来源：一口吃懂硬件）
+
+### SPI 三层架构
+
+| 层 | 角色 | 说明 |
+|----|------|------|
+| SPI 核心 | 抽象层 | 管理控制器注册、设备匹配、消息队列 |
+| SPI 控制器驱动 | 主控端 | 实现硬件寄存器操作，管理 CS/时钟/DMA |
+| SPI 设备驱动 | 从设备端 | 匹配 compatible，probe 时初始化外设 |
+
+### 五个核心结构体
+
+| 结构体 | 角色 | 关键成员 |
+|--------|------|---------|
+| `struct spi_controller` | 一个 SPI 主控 | `bus_num`、`num_chipselect`、`mode_bits`、`bits_per_word_mask`、`min/max_speed_hz`、回调 `setup`/`transfer_one`/`transfer_one_message` |
+| `struct spi_driver` | 从设备驱动 | `id_table`（匹配表）、`probe`、`remove`、`shutdown` |
+| `struct spi_device` | 一个 SPI 从设备 | `max_speed_hz`、`chip_select`、`bits_per_word`、`mode`（CPOL/CPHA/CS_HIGH/LSB_FIRST/3WIRE/LOOP） |
+| `struct spi_message` | 一次完整传输 | `transfers` 链表、`complete` 回调、`status`、`actual_length` |
+| `struct spi_transfer` | 最小传输单元 | `tx_buf`/`rx_buf`、`len`、`speed_hz`、`bits_per_word`、`cs_change`、`delay_usecs` |
+
+### SPI 模式常量
+
+```
+SPI_MODE_0  (CPOL=0, CPHA=0)  // 原始 MicroWire
+SPI_MODE_1  (CPOL=0, CPHA=1)
+SPI_MODE_2  (CPOL=1, CPHA=0)
+SPI_MODE_3  (CPOL=1, CPHA=1)
+```
+
+其他模式位：`SPI_CS_HIGH`（片选高有效）、`SPI_LSB_FIRST`（先传低位）、`SPI_3WIRE`（单线双向）、`SPI_LOOP`（回环测试）、`SPI_NO_CS`（无片选）、`SPI_TX_DUAL/QUAD`/`SPI_RX_DUAL/QUAD`（双/四线模式）。
+
+### API 函数
+
+| 函数 | 作用 |
+|------|------|
+| `spi_alloc_master()` / `devm_spi_alloc_master()` | 分配控制器 |
+| `spi_register_controller()` / `devm_spi_register_controller()` | 注册控制器 |
+| `spi_register_driver()` / `spi_unregister_driver()` | 注册/注销驱动 |
+| `spi_message_init()` | 初始化消息 |
+| `spi_message_add_tail()` | 向消息添加传输 |
+| `spi_sync()` | 同步传输 |
+| `spi_async()` | 异步传输 |
+| `spi_write()` / `spi_read()` | 同步写/读（封装 spi_sync） |
+| `spi_write_then_read()` | 先写后读 |
+| `spi_setup()` | 设置控制器参数（时钟/极性/片选） |
+
+### 设备树配置
+
+控制器节点属性：
+
+| 属性 | 说明 |
+|------|------|
+| `#address-cells = <1>` | 子节点 reg 长度为 1（片选号） |
+| `#size-cells = <0>` | SPI 寻址不需要长度 |
+| `cs-gpios` | GPIO 模拟片选列表（硬件 CS 用 0 占位） |
+| `num-cs` | 最大片选数量 |
+
+外设节点属性：
+
+| 属性 | 说明 |
+|------|------|
+| `reg` | 片选编号（对应 cs-gpios 索引） |
+| `spi-max-frequency` | 最大 SCLK 频率（Hz） |
+| `spi-cpol` | 时钟空闲高电平 |
+| `spi-cpha` | 第二跳变沿采样 |
+| `spi-cs-high` | 片选高电平有效 |
+| `spi-lsb-first` | 先传低位 |
+| `spi-tx-bus-width` / `spi-rx-bus-width` | 双/四线模式数据线宽度 |
+
+### 设备树示例
+
+```
+&spi0 {
+    status = "okay";
+    cs-gpios = <0>, <0>,
+               <&gpio1 10 GPIO_ACTIVE_LOW>,
+               <&gpio1 11 GPIO_ACTIVE_LOW>;
+    num-cs = <4>;
+
+    device@0 {
+        compatible = "rohm,dh2228fv";
+        reg = <0>;                  // 硬件 CS0
+        spi-max-frequency = <10000000>;
+    };
+    device@2 {
+        compatible = "rohm,dh2228fv";
+        reg = <2>;                  // GPIO 模拟片选
+        spi-max-frequency = <10000000>;
+    };
+};
+```
+
+### 与 YuchenOS 的关联
+
+| SPI 知识点 | 项目融入 | 说明 |
+|-----------|---------|------|
+| 控制器/设备分离模型 | `core/hardware.py` 磁盘探测 | 同样的「控制器→设备」分层抽象 |
+| spi_setup 配置校验 | `core/install.py` build_plan | 安装前校验硬件参数（类似 SPI mode/频率校验） |
+| 设备树 reg 匹配 | `core/peripheral.py` VID:PID 匹配 | 设备树 reg ↔ USB VID:PID 的匹配逻辑类比 |
+| spi_message 队列 | `core/bootdiag.py` 启动诊断链 | 消息链表 ↔ 诊断步骤链表的结构类比 |
+| cs_change 片选切换 | `core/partitioning.py` 分区操作切换 | 多步骤操作中的状态切换控制 |
+
+---
+
+## 14. Runtime PM 运行时电源管理（来源：一口吃懂硬件）
+
+### 核心机制：引用计数
+
+Runtime PM 的基本逻辑是：当设备不再使用时，自动关掉它的电源或时钟；当有请求到来时，再即时唤醒。
+
+内核为每个设备维护一个**引用计数（Usage Count）**：
+
+| 计数 | 状态 | 行为 |
+|------|------|------|
+| > 0 | Active（活跃） | 不能休眠 |
+| = 0 | Idle（空闲） | 可以尝试进入低功耗模式 |
+
+### 四种设备状态
+
+| 状态 | 含义 |
+|------|------|
+| `RPM_ACTIVE` | 设备正常工作 |
+| `RPM_SUSPENDING` | 正在进入低功耗 |
+| `RPM_SUSPENDED` | 已关闭/低功耗 |
+| `RPM_RESUMING` | 正在恢复到活跃 |
+
+### 层级依赖（级联效应）
+
+- **唤醒**：子设备（如 USB 鼠标）被唤醒 → 内核自动唤醒父设备（如 USB 控制器）
+- **休眠**：所有子设备都进入 SUSPENDED → 父设备才被允许休眠
+
+### dev_pm_ops 结构体
+
+```c
+struct dev_pm_ops {
+    // 系统级休眠/恢复
+    int (*suspend)(struct device *dev);
+    int (*resume)(struct device *dev);
+    // 冻结/解冻（用于 suspend-to-idle）
+    int (*freeze)(struct device *dev);
+    int (*thaw)(struct device *dev);
+    // 运行时电源管理（重点）
+    int (*runtime_suspend)(struct device *dev);  // 设备空闲并满足延迟条件
+    int (*runtime_resume)(struct device *dev);   // 设备被重新访问
+    int (*runtime_idle)(struct device *dev);     // 引用计数归零时询问驱动
+    // ... suspend_late/resume_early/suspend_noirq 等细粒度回调
+};
+```
+
+运行时电源管理主要关注三个回调：`runtime_suspend`、`runtime_resume`、`runtime_idle`。
+
+### API 函数
+
+| 函数 | 作用 |
+|------|------|
+| `pm_runtime_enable()` / `pm_runtime_disable()` | 使能/禁止 Runtime PM |
+| `pm_runtime_set_active()` / `pm_runtime_set_suspended()` | 设置初始状态 |
+| `pm_runtime_get_sync()` | 递增计数 + **同步**唤醒（阻塞直到 resume 完成） |
+| `pm_runtime_resume_and_get()` | 安全包装版，唤醒失败自动处理计数平衡 |
+| `pm_runtime_get()` | 递增计数 + **异步**唤醒（立即返回） |
+| `pm_runtime_put()` | 计数减1，计数归零时异步触发 suspend |
+| `pm_runtime_put_sync()` | 计数减1，同步等待 suspend 完成 |
+| `pm_runtime_put_autosuspend()` | 减1后延迟休眠（配合 autosuspend 延迟） |
+| `pm_runtime_use_autosuspend()` | 告知内核支持延迟自动休眠 |
+| `pm_runtime_set_autosuspend_delay()` | 设置延迟时间（毫秒） |
+| `pm_runtime_mark_last_busy()` | 更新"最后忙碌"时间戳 |
+| `pm_runtime_active()` / `pm_runtime_suspended()` | 查询当前状态 |
+| `pm_runtime_put_noidle()` | 仅减1，不触发 idle 检查 |
+
+### 驱动 Demo
+
+```c
+/* 运行时休眠回调：关闭时钟/电源 */
+static int my_runtime_suspend(struct device *dev) {
+    pr_info("Runtime PM: entering low power\n");
+    // clk_disable_unprepare(my_clk);
+    // regulator_disable(my_reg);
+    return 0;
+}
+
+/* 运行时唤醒回调：开启时钟/电源 */
+static int my_runtime_resume(struct device *dev) {
+    pr_info("Runtime PM: waking up\n");
+    // clk_prepare_enable(my_clk);
+    // regulator_enable(my_reg);
+    return 0;
+}
+
+/* 电源管理操作集 */
+static const struct dev_pm_ops my_pm_ops = {
+    SET_RUNTIME_PM_OPS(my_runtime_suspend, my_runtime_resume, NULL)
+};
+
+/* Probe：初始化 autosuspend */
+static int my_probe(struct platform_device *pdev) {
+    struct device *dev = &pdev->dev;
+    pm_runtime_set_autosuspend_delay(dev, 2000);  // 2 秒延迟
+    pm_runtime_use_autosuspend(dev);
+    pm_runtime_set_active(dev);
+    pm_runtime_enable(dev);
+    return 0;
+}
+
+/* Read 操作：唤醒→工作→释放 */
+static ssize_t my_read(struct file *filp, char __user *buf,
+                       size_t count, loff_t *pos) {
+    struct device *dev = filp->private_data;
+    int ret = pm_runtime_resume_and_get(dev);  // 同步唤醒
+    if (ret < 0) return ret;
+    do_hardware_work(dev);
+    pm_runtime_put_autosuspend(dev);  // 延迟休眠
+    return 0;
+}
+```
+
+### 关键设计模式
+
+| 模式 | 说明 | 注意事项 |
+|------|------|---------|
+| `get_sync` vs `get` | 同步阻塞唤醒 vs 异步立即返回 | 同步适合必须等就绪的场景；异步适合不阻塞调用方 |
+| `put_autosuspend` | 延迟休眠而非立即休眠 | 避免频繁唤醒/休眠抖动（短间隔访问） |
+| `resume_and_get` | 安全包装 | 唤醒失败自动回滚计数，无需手动清理 |
+| `runtime_idle` 回调 | 驱动自行决定是否休眠 | 可在此处检查更多条件（如 DMA 传输未完成） |
+
+### 常见坑
+
+| 坑 | 表现 | 后果 |
+|----|------|------|
+| 忘记 `pm_runtime_enable` | 调用 get/put 无效 | Runtime PM 不工作，设备常开 |
+| probe 中不设 autosuspend 延迟 | 设备立即休眠 | 首次访问延迟高 |
+| 用 `get` 但不 `put` | 引用计数泄漏 | 设备永不休眠 |
+| 中断上下文调用 `get_sync` | 阻塞睡眠 | 中断中睡眠 → panic |
+| 忽略层级依赖 | 父设备先休眠 | 子设备访问失败 |
+
+### 与 YuchenOS 的关联
+
+| Runtime PM 知识点 | 项目融入 | 说明 |
+|-----------------|---------|------|
+| 引用计数模式 | `core/shirudo.py` 就绪度检查 | 类似「就绪度五档」的状态机管理 |
+| 延迟休眠（autosuspend） | `core/auto_update.py` 清理策略 | 类似「延迟清理」而非立即清理 |
+| get_sync/put 配对 | `core/install.py` lsm_preflight | 资源获取/释放必须配对，类似锁的获取/释放 |
+| 层级依赖（父等待子） | `core/bootdiag.py` 启动诊断链 | 父阶段等待所有子阶段完成，级联效应相同 |
+| runtime_idle 回调决策 | `core/irqdiag.py` 快照 delta | 条件判断后决定是否执行，类似中断诊断的两次快照判定 |
+| autosuspend 延迟防抖 | `core/software_sync.py` 冲突检测 | 避免频繁触发，延迟窗口内合并操作 |
