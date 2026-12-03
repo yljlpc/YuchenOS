@@ -38,29 +38,31 @@ def _mk_device(root, name, vid, pid, product="", manufacturer="",
 
 
 def _build_fake_sysfs(root):
-    """构造覆盖各种情形的合成 USB 树。"""
+    """构造覆盖各种情形的合成 sysfs 树（含 bus/usb/devices 子目录）。"""
+    usb_root = os.path.join(root, "bus", "usb", "devices")
+    os.makedirs(usb_root, exist_ok=True)
     # 1) 库中有条目 + vendor-specific 接口 → risk=ok
-    _mk_device(root, "1-2", "0b05", "1988", "Ryujin II 360", "ASUS",
+    _mk_device(usb_root, "1-2", "0b05", "1988", "Ryujin II 360", "ASUS",
                "SN-AAA", [("1-2:1.0", "ff")])
     # 2) HID 鼠标，未收录 → 库无 → 内核原生 → risk=low
-    _mk_device(root, "1-3", "046d", "c077", "USB Optical Mouse", "Logitech",
+    _mk_device(usb_root, "1-3", "046d", "c077", "USB Optical Mouse", "Logitech",
                "", [("1-3:1.0", "03")])
     # 3) vendor-specific 未收录 → risk=high
-    _mk_device(root, "1-4", "dead", "beef", "Mystery Hub Controller",
+    _mk_device(usb_root, "1-4", "dead", "beef", "Mystery Hub Controller",
                "Acme", "", [("1-4:1.0", "ff"), ("1-4:1.1", "ff")])
     # 4) 混合类（CDC + vendor）未收录 → risk=medium
-    _mk_device(root, "1-5", "cafe", "0001", "Composite Thing", "Foo",
+    _mk_device(usb_root, "1-5", "cafe", "0001", "Composite Thing", "Foo",
                "", [("1-5:1.0", "02"), ("1-5:1.1", "ff")])
     # 5) Linux gadget（1d6b）→ 必须被过滤掉
-    _mk_device(root, "2-1", "1d6b", "0002", "xHCI Host Controller",
+    _mk_device(usb_root, "2-1", "1d6b", "0002", "xHCI Host Controller",
                "Linux 7.0.0", "", [("2-1:1.0", "09")])
     # 6) 纯接口目录（无 idVendor）→ 必须被跳过
-    ifdir = os.path.join(root, "1-6:1.0")
+    ifdir = os.path.join(usb_root, "1-6:1.0")
     os.makedirs(ifdir, exist_ok=True)
     with open(os.path.join(ifdir, "bInterfaceClass"), "w", encoding="utf-8") as f:
         f.write("03")
     # 7) 通用芯片 ID，库中有条目且标记 generic_id → risk=ok 但带警告
-    _mk_device(root, "1-7", "1a86", "5722", "USB-Serial CH340", "QinHeng",
+    _mk_device(usb_root, "1-7", "1a86", "5722", "USB-Serial CH340", "QinHeng",
                "USB35INCHIPSV2", [("1-7:1.0", "ff")])
 
 
@@ -95,7 +97,8 @@ def detect_fake() -> None:
     """合成 sysfs 上的探测：过滤规则必须正确。"""
     with tempfile.TemporaryDirectory() as root:
         _build_fake_sysfs(root)
-        devs = peripheral.detect_usb(root)
+        usb_root = os.path.join(root, "bus", "usb", "devices")
+        devs = peripheral.detect_usb(usb_root)
         keys = sorted(d.vid_pid for d in devs)
 
         assert "1d6b:0002" not in keys, "Linux gadget(1d6b) 必须被过滤"

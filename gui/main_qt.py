@@ -370,15 +370,22 @@ class YuchenInstallerQt(QMainWindow):
         advices = self.w.scan_peripherals()
         s = peripheral.summary(advices)
         if not advices:
-            empty = QLabel("未检测到 USB 外设。")
+            empty = QLabel("未检测到外设。")
             empty.setStyleSheet(
                 f"color: {self._theme.values['fg_2']};"
                 f" background: transparent;"
             )
             self.body_layout.addWidget(empty)
             return
-        head = (f"检测到 {s['total']} 个 USB 设备：已有开源驱动 "
-                f"{s['has_driver']} 个，内核原生支持 {s['counts']['low']} 个")
+        # 汇总（含各类型计数）
+        tc = s.get("type_counts", {})
+        head = (f"检测到 {s['total']} 个设备："
+                f"USB {tc.get('usb', 0)} | PCI {tc.get('pci', 0)} | "
+                f"输入 {tc.get('input', 0)} | 块设备 {tc.get('block', 0)} | "
+                f"网卡 {tc.get('net', 0)}")
+        head += (f"  已有开源驱动 {s['has_driver']}，"
+                 f"内核已支持 {s['counts']['low']}，"
+                 f"需自行处理 {s['needs_action']}")
         lbl = QLabel(head)
         lbl.setStyleSheet(
             f"color: {self._theme.values['fg']}; font-weight: bold;"
@@ -388,7 +395,7 @@ class YuchenInstallerQt(QMainWindow):
 
         # 重新扫描按钮
         rescan_row = QHBoxLayout()
-        rescan_btn = QPushButton("重新扫描 USB 设备")
+        rescan_btn = QPushButton("重新扫描外设")
         rescan_btn.clicked.connect(self._rescan_peripherals)
         rescan_row.addWidget(rescan_btn)
         rescan_row.addStretch()
@@ -399,7 +406,7 @@ class YuchenInstallerQt(QMainWindow):
 
         # 设备列表（点击展开详情）
         self._dev_list = QListWidget()
-        self._dev_list.setMaximumHeight(180)
+        self._dev_list.setMaximumHeight(220)
         self._dev_list.currentRowChanged.connect(self._on_dev_select)
         risk_colors = {
             "high": self._theme.values["danger"],
@@ -407,16 +414,34 @@ class YuchenInstallerQt(QMainWindow):
             "ok": self._theme.values["success"],
             "low": self._theme.values["info"],
         }
+        type_labels = {
+            "usb": "USB", "pci": "PCI", "input": "输入",
+            "block": "块", "net": "网卡",
+        }
         for a in advices:
             risk = a.risk
             badge = {"high": "✗", "medium": "⚠", "ok": "✓", "low": "○"}.get(risk, "?")
-            cls = a.device.class_text
-            usb_ver = a.device.usb_version
-            text = f"  {badge}  {a.device.display_name}  [{a.status_text}]"
-            if cls:
-                text += f"  ({cls})"
-            if usb_ver:
-                text += f"  {usb_ver}"
+            tlabel = type_labels.get(a.device_type, "?")
+            dev = a.device
+            if a.device_type == "usb":
+                cls = dev.class_text
+                usb_ver = dev.usb_version
+                text = f"  {badge} [{tlabel}] {dev.display_name}  [{a.status_text}]"
+                if cls:
+                    text += f"  ({cls})"
+                if usb_ver:
+                    text += f"  {usb_ver}"
+            elif a.device_type == "pci":
+                text = f"  {badge} [{tlabel}] {dev.display_name}  [{a.status_text}]  ({dev.class_text})"
+            elif a.device_type == "input":
+                text = f"  {badge} [{tlabel}] {dev.display_name}  [{a.status_text}]  ({dev.class_text})"
+            elif a.device_type == "block":
+                text = f"  {badge} [{tlabel}] {dev.display_name}  [{a.status_text}]  ({dev.size_human})"
+            elif a.device_type == "net":
+                net_type = "无线" if dev.type == "wireless" else "有线"
+                text = f"  {badge} [{tlabel}] {dev.display_name}  [{a.status_text}]  ({net_type})"
+            else:
+                text = f"  {badge} [{tlabel}] {dev.display_name}  [{a.status_text}]"
             item = QListWidgetItem(text)
             item.setForeground(QColor(risk_colors.get(risk, self._theme.values["fg_2"])))
             item.setData(Qt.UserRole, a)
@@ -426,7 +451,7 @@ class YuchenInstallerQt(QMainWindow):
         # 详情区
         self._dev_detail = QTextEdit()
         self._dev_detail.setReadOnly(True)
-        self._dev_detail.setMaximumHeight(260)
+        self._dev_detail.setMaximumHeight(280)
         self._dev_detail.setStyleSheet(
             f"background: {self._theme.values['surface_1']};"
             f" color: {self._theme.values['fg']};"
@@ -441,13 +466,14 @@ class YuchenInstallerQt(QMainWindow):
         self._render()
 
     def _on_dev_select(self, row: int) -> None:
-        """设备选中时展示详情（设备属性 + 驱动状态 + 库匹配 + 结论 + 步骤 + 警告）。
+        """设备选中时展示详情（按设备类型分发渲染）。
 
         参考 deepin v25 / openKylin v3.0 外设详情页设计：
-        - 设备属性（USB 版本/速度/功耗/sysfs 路径）
-        - 驱动状态（内核绑定/未绑定 + 加载命令）
-        - 库匹配（项目/包/能力徽章/备注/特殊标记）
-        - 风险等级 + 结论 + 可执行步骤 + 注意事项
+        - USB: 设备属性 + 驱动状态 + 库匹配 + 结论 + 步骤 + 警告
+        - PCI: 设备属性 + class + 驱动状态 + 结论
+        - 输入: 设备名 + bustype + 驱动状态 + 结论
+        - 块设备: 名称 + 容量 + 驱动状态
+        - 网卡: 名称 + 类型 + 速度 + 驱动状态
         """
         if row < 0 or not hasattr(self, "_dev_list"):
             return
@@ -459,65 +485,159 @@ class YuchenInstallerQt(QMainWindow):
             return
         v = self._theme.values
         dev = a.device
+        dt = a.device_type
         lines = [f"<b>{dev.display_name}</b>"]
 
-        # --- 设备标识 ---
-        lines.append(f"VID:PID = {dev.vid_pid}")
-        if dev.manufacturer:
-            lines.append(f"厂商：{dev.manufacturer}")
-        if dev.product:
-            lines.append(f"产品：{dev.product}")
-        if dev.serial:
-            lines.append(f"序列号：{dev.serial}")
-        if dev.bus_num:
-            lines.append(f"USB 总线：{dev.bus_num}  设备号：{dev.device_num}")
+        # --- 类型徽章 ---
+        type_colors = {
+            "usb": v["accent"], "pci": v["info"], "input": v["success"],
+            "block": v["warning"], "net": v["accent"],
+        }
+        type_c = type_colors.get(dt, v["fg_2"])
+        lines.append(
+            f'<span style="color: {type_c}; font-weight: bold;">'
+            f'设备类型：{a.type_label}</span>'
+        )
 
-        # --- USB 物理属性（deepin/openKylin 风格）---
-        usb_props = []
-        if dev.usb_version:
-            usb_props.append(dev.usb_version)
-        if dev.speed_mbps:
-            usb_props.append(f"{dev.speed_mbps} Mbps")
-        if dev.max_power_ma:
-            usb_props.append(dev.max_power_ma)
-        if usb_props:
-            lines.append(f"USB 规格：{' | '.join(usb_props)}")
-
-        # --- sysfs 路径（调试用）---
-        if dev.sysfs_path:
-            lines.append(
-                f'<span style="color: {v["fg_3"]}; font-size: 10px;">'
-                f'sysfs: {dev.sysfs_path}</span>'
-            )
-
-        # --- 接口类 ---
-        lines.append(f"接口类：{dev.class_text}")
-        if dev.is_vendor_specific_only:
-            lines.append(
-                '<span style="color: %s;">⚠ 全部接口为厂商自定义类（0xff）</span>'
-                % v["warning"]
-            )
-
-        # --- 驱动状态（deepin/openKylin 核心字段）---
-        if dev.driver_bound:
-            lines.append(
-                f'<span style="color: {v["success"]};">'
-                f'✓ 内核驱动已绑定：{dev.driver_bound}</span>'
-            )
-        else:
-            lines.append(
-                f'<span style="color: {v["warning"]};">'
-                f'✗ 未绑定内核驱动</span>'
-            )
-            # 尝试从库匹配推断驱动模块名
-            if a.entry is not None and a.entry.packages:
+        # --- 按类型展示设备属性 ---
+        if dt == "usb":
+            lines.append(f"VID:PID = {dev.vid_pid}")
+            if dev.manufacturer:
+                lines.append(f"厂商：{dev.manufacturer}")
+            if dev.product:
+                lines.append(f"产品：{dev.product}")
+            if dev.serial:
+                lines.append(f"序列号：{dev.serial}")
+            if dev.bus_num:
+                lines.append(f"USB 总线：{dev.bus_num}  设备号：{dev.device_num}")
+            usb_props = []
+            if dev.usb_version:
+                usb_props.append(dev.usb_version)
+            if dev.speed_mbps:
+                usb_props.append(f"{dev.speed_mbps} Mbps")
+            if dev.max_power_ma:
+                usb_props.append(dev.max_power_ma)
+            if usb_props:
+                lines.append(f"USB 规格：{' | '.join(usb_props)}")
+            if dev.sysfs_path:
                 lines.append(
-                    f'<span style="color: {v["fg_2"]};">'
-                    f'建议安装：{", ".join(a.entry.packages)}</span>'
+                    f'<span style="color: {v["fg_3"]}; font-size: 10px;">'
+                    f'sysfs: {dev.sysfs_path}</span>'
+                )
+            lines.append(f"接口类：{dev.class_text}")
+            if dev.is_vendor_specific_only:
+                lines.append(
+                    f'<span style="color: {v["warning"]};">'
+                    f'⚠ 全部接口为厂商自定义类（0xff）</span>'
+                )
+            # 驱动状态
+            if dev.driver_bound:
+                lines.append(
+                    f'<span style="color: {v["success"]};">'
+                    f'✓ 内核驱动已绑定：{dev.driver_bound}</span>'
+                )
+            else:
+                lines.append(
+                    f'<span style="color: {v["warning"]};">'
+                    f'✗ 未绑定内核驱动</span>'
                 )
 
-        # --- 库匹配信息 ---
-        if a.entry is not None:
+        elif dt == "pci":
+            lines.append(f"厂商 ID：{dev.vendor_id}  设备 ID：{dev.device_id}")
+            if dev.vendor:
+                lines.append(f"厂商：{dev.vendor}")
+            if dev.device:
+                lines.append(f"设备：{dev.device}")
+            lines.append(f"PCI class：{dev.class_text}")
+            if dev.sysfs_path:
+                lines.append(
+                    f'<span style="color: {v["fg_3"]}; font-size: 10px;">'
+                    f'sysfs: {dev.sysfs_path}</span>'
+                )
+            # 驱动状态
+            if dev.driver:
+                lines.append(
+                    f'<span style="color: {v["success"]};">'
+                    f'✓ 内核驱动已绑定：{dev.driver}</span>'
+                )
+            else:
+                lines.append(
+                    f'<span style="color: {v["warning"]};">'
+                    f'✗ 未绑定内核驱动</span>'
+                )
+
+        elif dt == "input":
+            if dev.name:
+                lines.append(f"设备名：{dev.name}")
+            if dev.phys:
+                lines.append(f"物理位置：{dev.phys}")
+            lines.append(f"总线类型：{dev.class_text}")
+            if dev.vendor or dev.product:
+                lines.append(f"VID:PID = {dev.vendor or '?'}:{dev.product or '?'}")
+            if dev.sysfs_path:
+                lines.append(
+                    f'<span style="color: {v["fg_3"]}; font-size: 10px;">'
+                    f'sysfs: {dev.sysfs_path}</span>'
+                )
+            # 驱动状态
+            if dev.driver:
+                lines.append(
+                    f'<span style="color: {v["success"]};">'
+                    f'✓ 内核驱动已绑定：{dev.driver}</span>'
+                )
+            else:
+                lines.append(
+                    f'<span style="color: {v["warning"]};">'
+                    f'✗ 未绑定内核驱动</span>'
+                )
+
+        elif dt == "block":
+            lines.append(f"设备名：{dev.name}")
+            lines.append(f"容量：{dev.size_human}")
+            if dev.model:
+                lines.append(f"型号：{dev.model}")
+            if dev.sysfs_path:
+                lines.append(
+                    f'<span style="color: {v["fg_3"]}; font-size: 10px;">'
+                    f'sysfs: {dev.sysfs_path}</span>'
+                )
+            if dev.driver:
+                lines.append(
+                    f'<span style="color: {v["success"]};">'
+                    f'✓ 内核驱动已绑定：{dev.driver}</span>'
+                )
+            else:
+                lines.append(
+                    f'<span style="color: {v["warning"]};">'
+                    f'✗ 未绑定内核驱动</span>'
+                )
+
+        elif dt == "net":
+            net_type = "无线" if dev.type == "wireless" else "有线"
+            lines.append(f"接口名：{dev.name}")
+            lines.append(f"类型：{net_type}")
+            if dev.speed:
+                lines.append(f"速度：{dev.speed} Mbps")
+            if dev.address:
+                lines.append(f"MAC：{dev.address}")
+            if dev.sysfs_path:
+                lines.append(
+                    f'<span style="color: {v["fg_3"]}; font-size: 10px;">'
+                    f'sysfs: {dev.sysfs_path}</span>'
+                )
+            if dev.driver:
+                lines.append(
+                    f'<span style="color: {v["success"]};">'
+                    f'✓ 内核驱动已绑定：{dev.driver}</span>'
+                )
+            else:
+                lines.append(
+                    f'<span style="color: {v["warning"]};">'
+                    f'✗ 未绑定内核驱动</span>'
+                )
+
+        # --- 库匹配信息（仅 USB 设备）---
+        if dt == "usb" and a.entry is not None:
             e = a.entry
             lines.append("")
             lines.append(f"<b>设备库匹配：</b>{e.vendor} {e.product}")
@@ -525,7 +645,6 @@ class YuchenInstallerQt(QMainWindow):
                 lines.append(f"开源项目：{', '.join(e.projects)}")
             if e.packages:
                 lines.append(f"安装包：{', '.join(e.packages)}")
-            # 能力徽章
             if e.capabilities:
                 badges = " ".join(
                     f'<span style="background: {v["surface_2"]};'
@@ -538,26 +657,24 @@ class YuchenInstallerQt(QMainWindow):
                 lines.append(f"备注：{e.note}")
             if e.generic_id:
                 lines.append(
-                    '<span style="color: %s;">⚠ 通用芯片 ID，需核对序列号确认设备身份</span>'
-                    % v["warning"]
+                    f'<span style="color: {v["warning"]};">'
+                    f'⚠ 通用芯片 ID，需核对序列号确认设备身份</span>'
                 )
             if e.broken:
                 lines.append(
-                    '<span style="color: %s;">✗ 上游标记为 broken，驱动会失败</span>'
-                    % v["danger"]
+                    f'<span style="color: {v["danger"]};">'
+                    f'✗ 上游标记为 broken，驱动会失败</span>'
                 )
             if e.unsafe:
                 lines.append(
-                    '<span style="color: %s;">⚠ 需实验性/unsafe flag 才能启用</span>'
-                    % v["warning"]
+                    f'<span style="color: {v["warning"]};">'
+                    f'⚠ 需实验性/unsafe flag 才能启用</span>'
                 )
 
         # --- 风险等级 ---
         risk_colors = {
-            "high": v["danger"],
-            "medium": v["warning"],
-            "ok": v["success"],
-            "low": v["info"],
+            "high": v["danger"], "medium": v["warning"],
+            "ok": v["success"], "low": v["info"],
         }
         risk_c = risk_colors.get(a.risk, v["fg_2"])
         lines.append(

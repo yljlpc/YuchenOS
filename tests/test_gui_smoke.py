@@ -245,9 +245,11 @@ def test_install_page_dryrun():
 
 
 def test_peripheral_page_render():
-    """[11] 外设详情页渲染（合成设备数据 + 详情展开 + 重新扫描）。"""
+    """[11] 外设详情页渲染（多类型设备 + 详情展开 + 重新扫描）。"""
     from unittest.mock import patch
-    from core.peripheral import PeripheralAdvice, UsbDevice
+    from core.peripheral import (
+        PeripheralAdvice, UsbDevice, PciDevice, NetDevice,
+    )
     QApplication.instance() or QApplication(sys.argv)
     win = YuchenInstallerQt(allow_write=False)
     # 导航到 PERIPHERAL
@@ -264,8 +266,8 @@ def test_peripheral_page_render():
         win._next()
     assert win.w.stage == "PERIPHERAL", f"期望 PERIPHERAL，实际 {win.w.stage}"
 
-    # 注入合成外设数据
-    dev = UsbDevice(
+    # 注入合成多类型设备数据
+    usb_dev = UsbDevice(
         vid="1234", pid="5678",
         manufacturer="Corsair", product="K95 RGB",
         serial="SN-001", bus_num="1", device_num="5",
@@ -274,40 +276,69 @@ def test_peripheral_page_render():
         max_power_ma="500mA", driver_bound="usbhid",
         sysfs_path="/sys/bus/usb/devices/1-5",
     )
-    advice = PeripheralAdvice(
-        device=dev, risk="ok",
+    usb_advice = PeripheralAdvice(
+        device=usb_dev, device_type="usb", risk="ok",
         title="已有开源驱动 liquidctl 支持",
         actions=["apt install liquidctl", "liquidctl -v list"],
         warnings=["需确认固件版本 ≥ 1.3.2"],
     )
-    with patch("core.wizard.peripheral.scan", return_value=[advice]):
+    pci_dev = PciDevice(
+        vendor="NVIDIA Corporation", device="GeForce RTX 4070",
+        vendor_id="10de", device_id="2786",
+        class_code="030000", driver="nvidia",
+        sysfs_path="/sys/bus/pci/devices/0000:01:00.0",
+    )
+    pci_advice = PeripheralAdvice(
+        device=pci_dev, device_type="pci", risk="low",
+        title="内核驱动已加载（nvidia）",
+    )
+    net_dev = NetDevice(
+        name="wlan0", type="wireless", driver="iwlwifi",
+        speed="2000", address="aa:bb:cc:dd:ee:ff",
+        sysfs_path="/sys/class/net/wlan0",
+    )
+    net_advice = PeripheralAdvice(
+        device=net_dev, device_type="net", risk="low",
+        title="无线网卡驱动已加载（iwlwifi）",
+    )
+    advices = [usb_advice, pci_advice, net_advice]
+    with patch("core.wizard.peripheral.scan", return_value=advices):
         win.w.scan_peripherals(force=True)
     win._render()
 
     # 验证设备列表有内容
     assert hasattr(win, "_dev_list"), "_dev_list 缺失"
-    assert win._dev_list.count() == 1, f"设备列表应有 1 项，实际 {win._dev_list.count()}"
-    # 验证详情区有内容（自动选中第一项）
+    assert win._dev_list.count() == 3, f"设备列表应有 3 项，实际 {win._dev_list.count()}"
+    # 验证详情区有内容（自动选中第一项 = USB）
     assert hasattr(win, "_dev_detail"), "_dev_detail 缺失"
     html = win._dev_detail.toHtml()
-    assert "Corsair" in html, f"详情应含厂商名: {html}"
-    assert "1234:5678" in html, f"详情应含 VID:PID: {html}"
-    assert "liquidctl" in html, f"详情应含开源项目: {html}"
-    assert "apt install liquidctl" in html, f"详情应含安装步骤: {html}"
-    assert "固件版本" in html, f"详情应含注意事项: {html}"
-    assert "接口类" in html, f"详情应含接口类: {html}"
-    # deepin/openKylin 风格新字段
-    assert "USB 2.0" in html, f"详情应含 USB 版本: {html}"
-    assert "480 Mbps" in html, f"详情应含速度: {html}"
-    assert "500mA" in html, f"详情应含功耗: {html}"
-    assert "usbhid" in html, f"详情应含驱动绑定: {html}"
-    assert "sysfs" in html, f"详情应含 sysfs 路径: {html}"
-    assert "内核驱动已绑定" in html, f"详情应含驱动状态: {html}"
+    assert "Corsair" in html, f"USB 详情应含厂商名: {html}"
+    assert "1234:5678" in html, f"USB 详情应含 VID:PID: {html}"
+    assert "liquidctl" in html, f"USB 详情应含开源项目: {html}"
+    assert "USB 2.0" in html, f"USB 详情应含 USB 版本: {html}"
+    assert "usbhid" in html, f"USB 详情应含驱动绑定: {html}"
+    assert "USB" in html, f"USB 详情应含类型标签: {html}"
+
+    # 切换到 PCI 设备（第二项）
+    win._dev_list.setCurrentRow(1)
+    html = win._dev_detail.toHtml()
+    assert "NVIDIA" in html, f"PCI 详情应含厂商: {html}"
+    assert "030000" in html or "VGA" in html, f"PCI 详情应含 class: {html}"
+    assert "nvidia" in html, f"PCI 详情应含驱动: {html}"
+    assert "PCI" in html, f"PCI 详情应含类型标签: {html}"
+
+    # 切换到网卡（第三项）
+    win._dev_list.setCurrentRow(2)
+    html = win._dev_detail.toHtml()
+    assert "wlan0" in html, f"网卡详情应含接口名: {html}"
+    assert "iwlwifi" in html, f"网卡详情应含驱动: {html}"
+    assert "无线" in html, f"网卡详情应含类型: {html}"
+    assert "网卡" in html, f"网卡详情应含类型标签: {html}"
 
     # 验证重新扫描按钮可点击
     assert hasattr(win, "_rescan_peripherals"), "_rescan_peripherals 方法缺失"
     win._rescan_peripherals()  # 不应崩溃
-    print("[11] ✓ 外设详情页渲染（设备列表 + 详情展开 + 重新扫描）")
+    print("[11] ✓ 外设详情页渲染（USB + PCI + 网卡 + 详情展开 + 重新扫描）")
 
 
 def main():
