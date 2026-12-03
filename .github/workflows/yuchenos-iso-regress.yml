@@ -437,6 +437,21 @@ jobs:
           set -o pipefail
           python3 tests/test_vuln_guard.py 2>&1 | tee /tmp/st_vuln_guard.log
 
+      # -------------------------------------------------------------------
+      # GUI 冒烟依赖 PySide6（QT_QPA_PLATFORM=offscreen 无头运行）。
+      # CI 基础镜像不带，必须显式装；装不上时 gui smoke 会失败并由 verdict 暴露。
+      # -------------------------------------------------------------------
+      - name: Install PySide6 (for headless GUI smoke)
+        id: install_pyside6
+        continue-on-error: true
+        working-directory: repo
+        run: |
+          python3 -c "import PySide6" 2>/dev/null && { echo "PySide6 already present"; exit 0; }
+          pip install --user PySide6 2>&1 | tail -3
+          python3 -c "import PySide6; print('PySide6', PySide6.__version__)" && exit 0
+          echo "::warning::PySide6 安装失败，gui smoke 将失败"
+          exit 1
+
       - name: "Self-test: Headless GUI smoke (PySide6 offscreen)"
         id: st_gui_smoke
         continue-on-error: true
