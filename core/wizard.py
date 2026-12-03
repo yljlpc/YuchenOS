@@ -37,6 +37,7 @@ class Wizard:
     use_efi: bool = True
     boot_mode: str = "uefi"       # 依硬件自动判定
     mirror: str = ""
+    net_iface: str = "auto"         # 网络接口（auto=自动检测，参照 deepin v25）
     first_user: str = "yuchen"
     user_password: str = ""          # 用户密码（参照 deepin v25 密码强度检查）
     source_rootfs: str = ""
@@ -144,6 +145,7 @@ class Wizard:
             return False
         self.install_log = []  # 重置日志
         self.install_log.append(f"语言：{self.lang}  键盘：{self.keymap}  时区：{self.timezone}  主机名：{self.hostname}")
+        self.install_log.append(f"网络接口：{self.net_iface}")
         self.install_log.append(f"用户：{self.first_user}  密码：{'已设置' if self.user_password else '未设置'}")
         # 安装前重扫外设：覆盖安装期间才接入的设备（如中途插上的水冷）
         self.scan_peripherals(force=True)
@@ -205,6 +207,7 @@ class Wizard:
             "keymap": self.keymap,
             "timezone": self.timezone,
             "hostname": self.hostname,
+            "net_iface": self.net_iface,
             "target_disk": self.target_disk,
             "layout": self.disk_layout,
             "boot_mode": self.boot_mode,

@@ -354,6 +354,20 @@ class YuchenInstallerQt(QMainWindow):
         self.body_layout.addWidget(card)
 
     def _page_mirror(self):
+        # 网络接口选择（参照 deepin v25 网络配置）
+        net_card = LingmoCard("网络接口")
+        self.net_iface_v = QComboBox()
+        self.net_iface_v.addItem("自动检测（推荐）", "auto")
+        try:
+            for iface in sorted(os.listdir("/sys/class/net")):
+                if iface in ("lo",):
+                    continue
+                self.net_iface_v.addItem(iface, iface)
+        except OSError:
+            pass
+        net_card.add_widget(self.net_iface_v)
+        self.body_layout.addWidget(net_card)
+
         card = LingmoCard("软件源 / 安装介质")
         self.mir_v = QLineEdit(self.w.source_rootfs)
         card.add_widget(self.mir_v)
@@ -1177,6 +1191,8 @@ class YuchenInstallerQt(QMainWindow):
             w.target_disk = selected
         if hasattr(self, "mir_v"):
             w.source_rootfs = self.mir_v.text()
+        if hasattr(self, "net_iface_v"):
+            w.net_iface = self.net_iface_v.currentData() or "auto"
         if hasattr(self, "user_v"):
             w.first_user = self.user_v.text() or "yuchen"
         if hasattr(self, "pwd_v"):
