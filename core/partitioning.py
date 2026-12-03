@@ -246,7 +246,6 @@ def to_parted_commands(plan: PartitionPlan) -> list[str]:
             cmds.append(f"{dev}: mklabel gpt")
             # parted mklabel 即清整表
         elif op == "mkpart":
-            part_type = "efi" if a.get("fs") == "fat32" else "primary"
             cmd = f"mkpart {a.get('label','')}"
             if a.get("fs") == "fat32":
                 cmd += " efi"

@@ -204,8 +204,8 @@ class YuchenInstallerQt(QMainWindow):
         grp = QGroupBox("系统语言")
         lay = QVBoxLayout(grp)
         self.lang_v = QComboBox()
-        for l in ["zh_CN.UTF-8", "en_US.UTF-8", "ja_JP.UTF-8"]:
-            self.lang_v.addItem(l)
+        for lang in ["zh_CN.UTF-8", "en_US.UTF-8", "ja_JP.UTF-8"]:
+            self.lang_v.addItem(lang)
         self.lang_v.setCurrentText(self.w.lang)
         lay.addWidget(self.lang_v)
         self.body_layout.addWidget(grp)
@@ -487,6 +487,8 @@ class YuchenInstallerQt(QMainWindow):
     # ------------------------------------------------------------------
     # CLI 入口
     # ------------------------------------------------------------------
+
+
 def main(argv=None):
     app = QApplication.instance() or QApplication(argv or sys.argv)
     # 设置 Wayland/X11 兼容

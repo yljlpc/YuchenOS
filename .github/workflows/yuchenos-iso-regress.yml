@@ -184,29 +184,32 @@ jobs:
           echo "✅ Userspace QEMU installed"
 
       # -------------------------------------------------------------------
-      # 4.5 代码规范检查（flake8 + pylint，零外部依赖即可运行）
-      #     在 self-test 之前跑：lint 失败说明代码风格有回归，先修再测。
-      #     continue-on-error：老测试文件（test_headless 等）存在历史 lint
-      #     欠账（E402/F401/E501），若阻塞会让整条自测链路全部 skipped。
-      #     策略：lint 结果可见但不卡流程，欠账按文件逐步还清。
+      # 4.5 代码规范检查（flake8 硬门禁 + pylint 软报告）
+      #     flake8 读仓库根 .flak8 配置（忽略 E501 长行/W503 等风格项，
+      #     只拦真实错误：F821 未定义名、F841 死变量、E741 歧义名等）。
+      #     本地已清零 366 → 0 违规，CI 失败 = 代码回归，必须修。
+      #     pylint 带 --disable=C,R,W0511 只查错误类，仍可能有环境差异
+      #     噪声，放 continue-on-error 不卡流程。
       # -------------------------------------------------------------------
-      - name: Lint Python code (flake8 + pylint)
-        id: lint
+      - name: flake8 (hard gate)
+        working-directory: repo
+        run: |
+          pip install --user flake8 2>&1 | tail -3
+          flake8 core/ gui/ scripts/ tests/
+          echo "✅ flake8 clean"
+
+      - name: pylint (advisory)
         continue-on-error: true
         working-directory: repo
         run: |
-          set -euo pipefail
-          pip install --user flake8 pylint 2>&1 | tail -5
-          echo "=== flake8 ==="
-          flake8 --max-line-length=100 --ignore=E203,W503 core/*.py gui/*.py scripts/*.py tests/test_*.py
-          echo "=== pylint (top-level modules only) ==="
+          pip install --user pylint 2>&1 | tail -3
           for m in core/bootdiag core/colddata core/hardware core/install core/irqdiag \
                    core/iso_packcheck core/kernel_sync core/libcabi core/lsmcheck \
                    core/modaliascheck core/partitioning core/payloadcheck \
                    core/qemugdb core/shirudo core/software_sync; do
             pylint "$m" --disable=C,R,W0511 --score=no || true
           done
-          echo "✅ lint passed"
+          echo "✅ pylint advisory done"
 
       # -------------------------------------------------------------------
       # 4.5 安装器自测（纯 Python，无外部依赖，秒级）

@@ -22,8 +22,6 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from core.vuln_guard import (
     KernelInfo,
-    ScdlFinding,
-    VulnReport,
     assess,
     _parse_kernel_version,
     _check_kernel_version,

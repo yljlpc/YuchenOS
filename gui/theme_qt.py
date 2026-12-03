@@ -44,9 +44,9 @@ ACCENT_NAMES = list(ACCENT_TABLE.keys())
 
 
 # HSL → RGB helper（纯 Python，零依赖）
-def _hsl_to_rgb(h: int, s: float, l: float) -> tuple[int, int, int]:
+def _hsl_to_rgb(h: int, s: float, light: float) -> tuple[int, int, int]:
     s_norm = s / 100.0
-    l_norm = l / 100.0
+    l_norm = light / 100.0
     c = (1 - abs(2 * l_norm - 1)) * s_norm
     x = c * (1 - abs((h / 60) % 2 - 1))
     m = l_norm - c / 2
@@ -65,8 +65,8 @@ def _hsl_to_rgb(h: int, s: float, l: float) -> tuple[int, int, int]:
     return (round((r + m) * 255), round((g + m) * 255), round((b + m) * 255))
 
 
-def _hsl_to_qcolor(h: int, s: int, l: int) -> QColor:
-    r, g, b = _hsl_to_rgb(h, s, l)
+def _hsl_to_qcolor(h: int, s: int, light: int) -> QColor:
+    r, g, b = _hsl_to_rgb(h, s, light)
     return QColor(r, g, b)
 
 
@@ -175,7 +175,6 @@ class QtTheme:
     def values(self) -> dict:
         """返回主题值字典，兼容 Tkinter 风格的 .values 访问。"""
         base = _get_base_colors(self.mode)
-        ac = ACCENT_TABLE[self.accent]
         return {
             "bg": base["bg"],
             "surface_1": base["surface_1"],

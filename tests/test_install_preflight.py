@@ -82,7 +82,6 @@ def main():
             "/dev/sdb", source_rootfs=payload, target_rootfs_dir=target,
             dry_run=False,
         )
-        before = list(p2.actions)
         log_lines = len(p2.log)
         # execute 需要 allow_write=True 才进真写路径
         install.execute(p2, allow_write=True)
@@ -90,7 +89,7 @@ def main():
         check("真写路径被拦截", "拒绝真写" in new_log, new_log[:200])
         check("未执行任何安装命令",
               not any(line.startswith("$ ") for line in p2.log[log_lines:]),
-              f"命令被执行了: {[l for l in p2.log[log_lines:] if l.startswith('$ ')][:2]}")
+              f"命令被执行了: {[line for line in p2.log[log_lines:] if line.startswith('$ ')][:2]}")
 
         print("\n[3] 预览模式：只生成命令，不硬拦")
         p3 = install.build_plan(
@@ -98,8 +97,8 @@ def main():
             dry_run=True,
         )
         install.execute(p3, allow_write=False)
-        check("预览仍生成命令", any("mkfs" in l for l in p3.log))
-        check("预览无拒绝字样", not any("拒绝真写" in l for l in p3.log))
+        check("预览仍生成命令", any("mkfs" in line for line in p3.log))
+        check("预览无拒绝字样", not any("拒绝真写" in line for line in p3.log))
 
         print("\n[4] 无冲突时真写放行（不因预检误伤）")
         payload2 = os.path.join(tmp, "payload2")

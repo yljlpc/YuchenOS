@@ -61,7 +61,6 @@ def get_material_path(icon_name: str) -> Optional[str]:
     """从 Material Symbols 获取路径（备用）"""
     try:
         # Material Symbols 使用不同的 API
-        url = f"https://fonts.googleapis.com/icon?family=Material+Symbols+Outlined&icon={icon_name.replace(' ', '+')}"
         # 简化处理：返回占位符
         return '<circle cx="12" cy="12" r="10" stroke="white" stroke-width="1.5" fill="none"/>'
     except Exception:

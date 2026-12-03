@@ -30,7 +30,7 @@ class IconColor:
     WARNING = "#ffc107"     # 警告黄色
     DANGER = "#e5544b"      # 危险红色
     FG_PRIMARY = "#202124"  # 主文本
-    FG_SECONDARY = "#5f6368" # 次文本
+    FG_SECONDARY = "#5f6368"  # 次文本
     BG_SURFACE = "#ffffff"   # 表面白
     BG_INVERSE = "#202124"   # 反色背景
 

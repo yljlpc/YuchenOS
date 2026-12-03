@@ -39,7 +39,6 @@ def _synth_elf(versions: list, provided: list | None = None, machine: int = 62) 
     versions  : 该二进制**要求**的版本名（写入 verneed）
     provided  : 该文件**提供**的版本名（写入 verdef）
     """
-    is64 = True
     endian = "<"
 
     # ---- 字符串表 ----

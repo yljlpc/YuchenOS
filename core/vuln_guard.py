@@ -35,6 +35,7 @@ from dataclasses import dataclass, field
 # 数据模型
 # ---------------------------------------------------------------------------
 
+
 @dataclass
 class KernelInfo:
     """内核版本信息。"""

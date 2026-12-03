@@ -53,7 +53,6 @@ def test_wipe_explicit_swap():
     """wipe + 指定 swap 大小应产生 swap 动作。"""
     disk = _make_free_disk()
     plan = partitioning.make_plan(disk.name, [disk], layout="wipe", swap_size="4G")
-    ops = [a["op"] for a in plan.actions]
     labels = [a.get("label", "") for a in plan.actions if a["op"] == "mkpart"]
     has_swap = "swap" in labels or any("swap" in str(a).lower() for a in plan.actions)
     assert has_swap, f"wipe+4G swap 应有 swap 动作，labels={labels}, actions={plan.actions}"

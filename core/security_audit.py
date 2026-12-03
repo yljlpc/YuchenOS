@@ -30,6 +30,7 @@ from pathlib import Path
 # Data models
 # ---------------------------------------------------------------------------
 
+
 @dataclass
 class SuidFinding:
     """A single setuid/sgid binary finding."""

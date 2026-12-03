@@ -84,7 +84,7 @@ class ProbeResult:
     tpm_evidence: str = ""        # 指回哪个 sysfs 文件、读到什么
     ebpf_lsm: bool = False        # /sys/kernel/security/lsm 含 bpf
     ebpf_lsm_evidence: str = ""
-    bpffs_mountable: bool = False # 能读到 bpf 相关 sysfs / 挂载点
+    bpffs_mountable: bool = False  # 能读到 bpf 相关 sysfs / 挂载点
     bpffs_evidence: str = ""
     tool_shipped: bool = False    # shirudo 工具是否入 rootfs
     tool_paths: list[str] = field(default_factory=list)

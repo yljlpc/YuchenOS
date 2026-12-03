@@ -150,9 +150,8 @@ def _parse_report(text: str) -> tuple:
     m = re.search(r"#\s*Samples:\s*(\d+)\s+of event\s+'([^']+)'", text)
     if m:
         samples = int(m.group(1))
-        sample_event = m.group(2)
     else:
-        sample_event = ""
+        pass
 
     hotspots: list[tuple] = []
     evidence: list[tuple] = []
@@ -170,7 +169,6 @@ def _parse_report(text: str) -> tuple:
     # 列起始位置（用 "#" 之后的表头文字对齐）
     body = header_line.lstrip("#").strip()
     cols: list[tuple] = []   # (name, start)
-    pos = 0
     for token in re.finditer(r"\S+", body):
         cols.append((token.group(0), token.start()))
     if not cols:

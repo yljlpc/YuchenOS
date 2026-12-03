@@ -75,7 +75,6 @@ def test_build_plan_no_efi_for_bios():
             source_rootfs=src, boot_mode="bios",
             dry_run=True,
         )
-        efi_cmds = [c for c in plan.actions if "mkfs.vfat" in c or "efi" in c.lower()]
         # BIOS 不应有 mkfs.vfat / EFI 相关命令（除非显式指定了 target_efi）
         assert not any("mkfs.vfat" in c for c in plan.actions), \
             f"BIOS 模式不应有 mkfs.vfat: {plan.actions}"

@@ -94,7 +94,6 @@ class LingmoWindow(QWidget):
 
         # 绘制圆角背景
         rect = QRectF(self.rect())
-        color = QColor(self.palette().window().color())
         painter.fillRoundedRect(rect, self._radius, self._radius)
 
     def mousePressEvent(self, event: QMouseEvent):
@@ -233,7 +232,6 @@ class LingmoDock(QWidget):
         width, height = 320, 48
 
         # 半透明背景
-        bg_color = QColor(255, 255, 255, 112)
         painter.fillRoundedRect(QRect(x, y, width, height), 24, 24)
 
         # 绘制图标
@@ -284,8 +282,6 @@ class LingmoDockIcon(QPushButton):
         painter.setRenderHint(QPainter.Antialiasing)
 
         # 简单的圆形背景（激活指示器）
-        size = min(self.width(), self.height())
-        center = size // 2
 
         # 绘制图标文本
         painter.drawText(

@@ -90,7 +90,6 @@ def test_usb_modalias_and_shell():
     assert m.startswith("usb:v046DpC52Bd"), f"构造错误：{m}"
     assert "ic*" in m and "in*" in m, "未知字段应填 *"
     # --shell 契约
-    path = os.path.join(os.path.dirname(__file__), "tmp_modalias_shell.txt")
     # 用一个临时 moddir 造真文件验证 parse + shell
     import tempfile
     with tempfile.TemporaryDirectory() as d:

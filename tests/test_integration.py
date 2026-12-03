@@ -63,7 +63,7 @@ def test_gui_components():
     print("\n=== GUI Components ===")
     try:
         from PySide6.QtWidgets import QApplication
-        app = QApplication.instance() or QApplication(sys.argv)
+        QApplication.instance() or QApplication(sys.argv)
 
         from gui.theme_qt import get_theme
         theme = get_theme(mode="light", accent="blue")
@@ -88,9 +88,8 @@ def test_gui_components():
 def test_security_audit():
     """测试安全审计模块"""
     print("\n=== Security Audit ===")
-    from core.security_audit import assess, scan_suid
+    from core.security_audit import assess
 
-    suid_bins = scan_suid("/usr") if os.path.exists("/usr") else []
     report = assess(rootfs="/" if os.path.exists("/") else "/")
     assert report.rootfs in ("/", "")
 

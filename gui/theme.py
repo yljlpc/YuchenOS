@@ -94,10 +94,10 @@ class ColorScheme:
 
 
 # HSL → RGB helper（纯标准库）
-def _hsl_to_rgb(h: int, s: float, l: float) -> tuple[int, int, int]:
+def _hsl_to_rgb(h: int, s: float, light: float) -> tuple[int, int, int]:
     """将 HSL (0-360, 0-100, 0-100) 转换为 RGB (0-255)。"""
     s_norm = s / 100.0
-    l_norm = l / 100.0
+    l_norm = light / 100.0
     c = (1 - abs(2 * l_norm - 1)) * s_norm
     x = c * (1 - abs((h / 60) % 2 - 1))
     m = l_norm - c / 2
@@ -124,8 +124,8 @@ def _rgb_to_hex(r: int, g: int, b: int) -> str:
     return f"#{r:02x}{g:02x}{b:02x}"
 
 
-def _hsl_to_hex(h: int, s: int, l: int) -> str:
-    r, g, b = _hsl_to_rgb(h, s, l)
+def _hsl_to_hex(h: int, s: int, light: int) -> str:
+    r, g, b = _hsl_to_rgb(h, s, light)
     return _rgb_to_hex(r, g, b)
 
 

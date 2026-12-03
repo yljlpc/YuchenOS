@@ -48,7 +48,7 @@ def test_qapp_creation():
 
 def test_window_instantiation():
     """[2] YuchenInstallerQt 实例化，widget 树完整。"""
-    app = QApplication.instance() or QApplication(sys.argv)
+    QApplication.instance() or QApplication(sys.argv)
     win = YuchenInstallerQt(allow_write=False)
     assert win is not None
     assert win.windowTitle() == "YuchenOS 安装向导 — Qt 版"
@@ -70,12 +70,12 @@ def test_window_instantiation():
 
 def test_stage_navigation():
     """[3] 10 阶段导航全链路（WELCOME→...→DONE + back）。"""
-    app = QApplication.instance() or QApplication(sys.argv)
+    QApplication.instance() or QApplication(sys.argv)
     win = YuchenInstallerQt(allow_write=False)
     stages = ["WELCOME", "LANGUAGE", "KEYMAP", "DISK", "MIRROR",
               "USER", "ADVANCED", "PERIPHERAL", "INSTALL", "DONE"]
     # 注入合成盘（在 DISK 阶段 validate 需要 target_disk）
-    from core.hardware import Disk, Partition
+    from core.hardware import Disk
     synthetic_disk = Disk(
         name="sdb", size_bytes=500_000_000_000,
         is_system_disk=False, is_media_disk=False, is_in_use=False,
@@ -116,7 +116,7 @@ def test_stage_navigation():
 
 def test_theme_engine():
     """[4] 主题引擎 light/dark + accent 切换。"""
-    app = QApplication.instance() or QApplication(sys.argv)
+    QApplication.instance() or QApplication(sys.argv)
     t_light = get_theme(mode="light", accent="blue")
     assert t_light is not None
     v = t_light.values
@@ -135,7 +135,7 @@ def test_theme_engine():
 
 def test_icon_engine():
     """[5] 图标引擎 MIUI SVG 加载 + null 检测。"""
-    app = QApplication.instance() or QApplication(sys.argv)
+    QApplication.instance() or QApplication(sys.argv)
     engine = IconEngine()
     known = ["welcome", "language", "keyboard", "disk", "mirror",
              "user", "advanced", "peripheral", "install", "done",
@@ -152,7 +152,7 @@ def test_icon_engine():
 
 def test_form_collection():
     """[6] _collect_form 写回 wizard 实例。"""
-    app = QApplication.instance() or QApplication(sys.argv)
+    QApplication.instance() or QApplication(sys.argv)
     win = YuchenInstallerQt(allow_write=False)
     win._next()  # WELCOME → LANGUAGE
     assert win.w.stage == "LANGUAGE"
@@ -169,7 +169,7 @@ def test_form_collection():
 
 def test_progress_and_title():
     """[7] 进度条值 + 标题栏同步。"""
-    app = QApplication.instance() or QApplication(sys.argv)
+    QApplication.instance() or QApplication(sys.argv)
     win = YuchenInstallerQt(allow_write=False)
     # 注入合成盘
     from core.hardware import Disk
@@ -187,7 +187,7 @@ def test_progress_and_title():
 
 def test_signal_connections():
     """[8] 信号槽连接验证（按钮点击触发导航）。"""
-    app = QApplication.instance() or QApplication(sys.argv)
+    QApplication.instance() or QApplication(sys.argv)
     win = YuchenInstallerQt(allow_write=False)
     # 模拟点击 next_btn → 阶段推进
     win.next_btn.click()
@@ -200,7 +200,7 @@ def test_signal_connections():
 
 def test_disk_page_render():
     """[9] 磁盘页渲染（合成盘数据不崩）。"""
-    app = QApplication.instance() or QApplication(sys.argv)
+    QApplication.instance() or QApplication(sys.argv)
     win = YuchenInstallerQt(allow_write=False)
     # 注入合成盘
     from core.hardware import Disk
@@ -216,7 +216,7 @@ def test_disk_page_render():
 
 def test_install_page_dryrun():
     """[10] 安装页命令预览 + 同步安装到 DONE（dry-run）。"""
-    app = QApplication.instance() or QApplication(sys.argv)
+    QApplication.instance() or QApplication(sys.argv)
     win = YuchenInstallerQt(allow_write=False)
     # 注入合成盘 + 设置 source_rootfs
     from core.hardware import Disk

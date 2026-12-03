@@ -405,7 +405,8 @@ class YuchenInstaller:
         fr.pack(anchor="w", fill="x", pady=(0, 6))
         usable = self.w.usable_disks()
         for d in usable:
-            row = tk.Frame(fr, bg=v["surface_2"]); row.pack(fill="x")
+            row = tk.Frame(fr, bg=v["surface_2"])
+            row.pack(fill="x")
             ttk.Checkbutton(row, text=f"{d.name} ({hardware.format_size(d.size_bytes)})",
                             variable=self._disk_var(d.name), state="normal",
                             background=v["surface_2"], foreground=v["fg"]).pack(side="left")
@@ -440,10 +441,12 @@ class YuchenInstaller:
             c.destroy()
         name = self._selected_disk()
         if not name:
-            tk.Label(fr, text="（尚未选择目标磁盘）").pack(anchor="w"); return
+            tk.Label(fr, text="（尚未选择目标磁盘）").pack(anchor="w")
+            return
         d = next((x for x in self.w.disks if x.name == name), None)
         if d is None:
-            tk.Label(fr, text=f"{name} 不存在").pack(anchor="w"); return
+            tk.Label(fr, text=f"{name} 不存在").pack(anchor="w")
+            return
         for p in d.partitions:
             tk.Label(fr, text=f"  {p.name:<14} {hardware.format_size(p.size_bytes):>8}  "
                               f"{p.fs_type or '未格式化':<8} {p.mountpoint or ''}",

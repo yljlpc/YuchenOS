@@ -184,7 +184,6 @@ def parse_required_versions(data: bytes) -> set:
     if not secs:
         return set()
     endian = "<" if data[5] == 1 else ">"
-    is64 = data[4] == 2
 
     verneed = next((s for s in secs if s.sh_type == _SHT_GNU_VERNEED), None)
     if verneed is None:

@@ -177,7 +177,7 @@ class InstallPlan:
     target_efi: str = ""      # EFI 分区设备, 如 /dev/sdb1 ; BIOS 留空
     target_swap: str = ""     # swap 分区设备（如有）
     source_rootfs: str = ""   # rootfs 源目录 / 镜像
-    bootloader: str = "grub" # grub
+    bootloader: str = "grub"  # grub
     boot_mode: str = "uefi"   # uefi | bios
     first_user: str = ""
     root_fs: str = "ext4"     # ext4 | btrfs
@@ -257,14 +257,6 @@ def _grub_cmds(plan: InstallPlan) -> list[str]:
 
     UEFI 模式装到 EFI 分区，BIOS 模式装到目标根分区（MBR）。
     """
-    # 构建内核命令行：若加密需在 root= 前注入 cryptdevice
-    cmdline_extra = ""
-    if plan.encrypted and plan.luks_uuid:
-        cmdline_extra = (
-            f"cryptdevice={plan.target_root}:"
-            f"encrypted_root root=/dev/mapper/encrypted_root"
-        )
-
     if plan.boot_mode == "uefi" and plan.target_efi:
         return [
             "grub-install --bootloader-id=yuchenos "
