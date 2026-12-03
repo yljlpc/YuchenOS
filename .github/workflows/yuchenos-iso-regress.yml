@@ -387,6 +387,14 @@ jobs:
           python3 scripts/demo_full_install_flow.py --encrypted --dry-run >> /tmp/st_demo_encrypted.log 2>&1
           echo "Demo completed successfully"
 
+      - name: "Self-test: Full integration test"
+        id: st_integration
+        continue-on-error: true
+        working-directory: repo
+        run: |
+          set -o pipefail
+          python3 tests/test_integration.py 2>&1 | tee /tmp/st_integration.log
+
       - name: "Self-test: verdict"
         if: always()
         run: |
@@ -410,6 +418,7 @@ jobs:
           echo "vfs is_in_use      : ${{ steps.st_vfs_guard.outcome }}"
           echo "security audit     : ${{ steps.st_security_audit.outcome }}"
           echo "integration demo   : ${{ steps.st_demo_script.outcome }}"
+          echo "full integration   : ${{ steps.st_integration.outcome }}"
           if [ "${{ steps.st_headless.outcome }}" != "success" ] || \
              [ "${{ steps.st_peripheral.outcome }}" != "success" ] || \
              [ "${{ steps.st_bootdiag.outcome }}" != "success" ] || \
@@ -429,7 +438,8 @@ jobs:
              [ "${{ steps.st_qemugdb.outcome }}" != "success" ] || \
              [ "${{ steps.st_vfs_guard.outcome }}" != "success" ] || \
              [ "${{ steps.st_security_audit.outcome }}" != "success" ] || \
-             [ "${{ steps.st_demo_script.outcome }}" != "success" ]; then
+             [ "${{ steps.st_demo_script.outcome }}" != "success" ] || \
+             [ "${{ steps.st_integration.outcome }}" != "success" ]; then
             echo "::error::安装器自测未通过 —— 见上方 step 输出"
             exit 1
           fi
