@@ -41,7 +41,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from core import hardware, peripheral, wizard
+from core import hardware, mirror_detect, network, peripheral, wizard
 from gui.components_qt import (
     LingmoButtonRow,
     LingmoCard,
@@ -228,10 +228,101 @@ class YuchenInstallerQt(QMainWindow):
         card = LingmoCard("软件源 / 安装介质")
         self.mir_v = QLineEdit(self.w.source_rootfs)
         card.add_widget(self.mir_v)
-        hint = QLabel("示例：/yuchen/rootfs.img（live 环境挂载点）")
+
+        # 下载行：URL 输入 + 下载按钮
+        dl_row = QHBoxLayout()
+        dl_row.addWidget(QLabel("URL:"))
+        self.mir_v = self.mir_v  # 已添加到 card
+        dl_row.addWidget(self.mir_v, 1)
+        self._dl_btn = QPushButton("从 URL 下载")
+        self._dl_btn.clicked.connect(self._on_download)
+        dl_row.addWidget(self._dl_btn)
+        card.add_layout(dl_row)
+
+        # 下载进度（默认隐藏）
+        self._dl_progress = LingmoProgress(label="下载进度")
+        self._dl_progress.setVisible(False)
+        card.add_widget(self._dl_progress)
+
+        self._dl_status = QLabel("")
+        self._dl_status.setStyleSheet(
+            f"color: {self._theme.values['fg_2']}; background: transparent;"
+        )
+        card.add_widget(self._dl_status)
+
+        hint = QLabel(
+            "示例：/yuchen/rootfs.img（本地挂载点）"
+            " 或 https://mirror.example.com/yuchenos/rootfs.img（URL 下载）"
+        )
         hint.setStyleSheet(f"color: {self._theme.values['fg_3']};")
         card.add_widget(hint)
         self.body_layout.addWidget(card)
+
+    def _on_download(self) -> None:
+        """从 URL 下载安装介质到本地，显示进度，完成后回填路径。"""
+        url = self.mir_v.text().strip()
+        if not url:
+            self._dl_status.setText("请输入下载 URL")
+            self._dl_status.setStyleSheet(
+                f"color: {self._theme.values['warning']}; background: transparent;"
+            )
+            return
+        if not mirror_detect.is_remote(url):
+            self._dl_status.setText("本地路径无需下载（直接使用即可）")
+            self._dl_status.setStyleSheet(
+                f"color: {self._theme.values['fg_2']}; background: transparent;"
+            )
+            return
+
+        # 目标路径：与 URL 同名，放到 /tmp/yuchen-download/
+        import os
+        url_basename = url.rstrip("/").split("/")[-1] or "rootfs.img"
+        dest = os.path.join("/tmp/yuchen-download", url_basename)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+
+        self._dl_btn.setEnabled(False)
+        self._dl_progress.setVisible(True)
+        self._dl_progress.set_value(0)
+        self._dl_progress.set_label(f"正在下载 {url_basename}…")
+        self._dl_status.setText("")
+        QApplication.processEvents()  # 立即刷新 UI
+
+        cfg = network.DownloadConfig(url=url, dest=dest, timeout_sec=300)
+
+        def on_progress(downloaded: int, total: int, done: bool) -> None:
+            """下载进度回调：更新进度条 + 处理事件保持 UI 响应。"""
+            if total > 0:
+                pct = int(downloaded * 100 / total)
+                mb = downloaded // (1024 * 1024)
+                total_mb = total // (1024 * 1024)
+                self._dl_progress.set_value(pct)
+                self._dl_progress.set_label(f"{mb}MB / {total_mb}MB ({pct}%)")
+            else:
+                self._dl_progress.set_label(f"已下载 {downloaded // (1024 * 1024)}MB…")
+            QApplication.processEvents()
+
+        result = network.download(cfg, progress=on_progress)
+
+        self._dl_progress.setVisible(False)
+        self._dl_btn.setEnabled(True)
+
+        if result.error:
+            self._dl_status.setText(f"下载失败：{result.error}")
+            self._dl_status.setStyleSheet(
+                f"color: {self._theme.values['danger']}; background: transparent;"
+            )
+            return
+
+        # 下载成功：回填本地路径到输入框
+        self.mir_v.setText(result.path)
+        self._dl_status.setText(
+            f"✓ 下载完成（{result.size // (1024 * 1024)}MB"
+            + ("，断点续传" if result.resumed else "")
+            + "）"
+        )
+        self._dl_status.setStyleSheet(
+            f"color: {self._theme.values['success']}; background: transparent;"
+        )
 
     def _page_user(self):
         card = LingmoCard("首个用户名")
