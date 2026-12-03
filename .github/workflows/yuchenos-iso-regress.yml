@@ -416,6 +416,14 @@ jobs:
           set -o pipefail
           python3 tests/test_install.py 2>&1 | tee /tmp/st_install.log
 
+      - name: "Self-test: LUKS encryption plan"
+        id: st_luks_plan
+        continue-on-error: true
+        working-directory: repo
+        run: |
+          set -o pipefail
+          python3 tests/test_luks_plan.py 2>&1 | tee /tmp/st_luks_plan.log
+
       - name: "Self-test: Mirror source detection"
         id: st_mirror_detect
         continue-on-error: true
