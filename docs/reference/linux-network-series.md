@@ -1,6 +1,6 @@
 # 「Linux（网络）」专辑知识归类（CodeYP2019 + 一口吃懂硬件）
 
-> 来源：微信专辑「Linux（网络）」（CodeYP2019，14 讲）+ 微信公众号「一口吃懂硬件」系列文章
+> 来源：微信专辑「Linux（网络）」（CodeYP2019，14 讲）+ 微信公众号「一口吃懂硬件」「杨永达 / 嵌入式软件开发交流」系列文章
 > 提取日期：2026-12-03
 > 归类原则：只保存与 YuchenOS 安装器/诊断模块直接相关的知识点
 > 注意：CodeYP2019 专辑 API 分页 broken（offset 无效），只拿到前 10 讲标题，第 11-14 讲需微信客户端查看
@@ -1761,3 +1761,470 @@ i2c_transfer(client->adapter, msgs, 2);
 | 硬件精度限制显式补偿 | `core/bootdiag.py` DEGRADED 判定 | 闹钟无秒→取整补偿 ↔ 能力受限时的显式降级 |
 | 中断标志读-判-清-重使能 | `core/irqdiag.py` 中断处理 | 中断处理的标准四步闭环 |
 | 两消息 I2C 事务 | `core/network.py` chunk 下载 | 地址+数据分离的两段式事务 ↔ 协议头+载荷 |
+
+---
+
+## 27. I2C 总线协议（来源：一口吃懂硬件）
+
+### 总线特征
+
+I2C（Inter-Integrated Circuit）由 Philips（现 NXP）提出，用于主控与外设（EEPROM、传感器、RTC、GPIO 扩展芯片）之间的低速短距离通信。
+
+| 信号线 | 说明 |
+|--------|------|
+| SCL | 时钟，由 Master 产生 |
+| SDA | 数据，双向传输 |
+
+两根线都是**开漏（Open-Drain）设计**，需要上拉电阻，保证"线与"逻辑——空闲时 SDA/SCL 均为高电平。
+
+### 五种速率模式
+
+| 模式 | 速率 |
+|------|------|
+| Standard | 100 kbps |
+| Fast | 400 kbps |
+| Fast-Plus | 1 Mbps |
+| High-speed | 1.7~3.4 Mbps |
+| Ultra-Fast | 5 Mbps（单向） |
+
+地址支持 7 位和 10 位，目前 7 位为主流。
+
+### 四种信号
+
+| 信号 | 定义 |
+|------|------|
+| 起始 START | SCL 高电平时 SDA 由高→低跳变 |
+| 停止 STOP | SCL 高电平时 SDA 由低→高跳变 |
+| 应答 ACK | 第 9 个时钟 SDA 被从机拉低 |
+| 非应答 NACK | 第 9 个时钟 SDA 保持高 |
+
+**数据有效性铁律：** SCL 为高时 SDA 必须保持稳定（采样发生在此期间），只有 SCL 低电平时 SDA 才允许变化——起始/停止信号正是利用这一规则定义的。
+
+### 写时序（7 步）
+
+```
+START → [Slave地址+写标志'0'] → ACK → [寄存器地址] → ACK → [写入值] → ACK → STOP
+```
+
+### 读时序（11 步，"伪写"技巧）
+
+```
+START → [Slave地址+写'0'] → ACK → [寄存器地址] → ACK
+→ 重复 START（restart）
+→ [Slave地址+读'1'] → ACK → [从机发数据] → Master NACK → STOP
+```
+
+**关键技巧：** 读寄存器必须先"伪写"（发写标志）告知寄存器地址，再 restart 切换读标志——这解释了第 26 节 PCF8563 驱动为什么要用两条 i2c_msg。
+
+### 与 YuchenOS 的关联
+
+| I2C 协议知识点 | 项目融入 | 说明 |
+|--------------|---------|------|
+| 开漏"线与"逻辑 | `core/bootdiag.py` 多源判定 | 多源汇聚的低电平优先 ↔ 多条件任一命中即触发 |
+| SCL 高时 SDA 必须稳定 | `core/bootdiag.py` 日志行解析 | 采样窗口内数据不可变 ↔ 解析窗口内字段不漂移 |
+| 伪写技巧（写地址再读） | `core/network.py` 两段式下载 | 先建立上下文再取数据 ↔ 先握手再传输 |
+| ACK/NACK 应答机制 | `core/install.py` 校验回执 | 每步操作需应答确认，失败即中止 |
+| 速率模式分级 | `core/software_sync.py` 关键包分级 | 按场景选档位 ↔ 按重要性选优先级 |
+
+---
+
+## 28. I2C 控制器驱动实战：RK3399（来源：一口吃懂硬件）
+
+> 第 27 节讲协议，本节看控制器驱动如何把协议落到寄存器与状态机上。
+
+### probe 五步
+
+1. **初始化 `struct i2c_adapter`**：算法指针、重试次数（`adap.retries = 3`）、设备树节点
+2. **映射寄存器**：`devm_platform_ioremap_resource(pdev, 0)`
+3. **申请中断**：`devm_request_irq`（控制器编号用 `of_alias_get_id(np, "i2c")`）
+4. **设置时钟**：`clk_prepare/clk_enable`（总线时钟 + 外设时钟）
+5. **注册控制器**：`i2c_add_adapter(&i2c->adap)`
+
+### i2c_algorithm 数据传输接口
+
+```c
+static const struct i2c_algorithm rk3x_i2c_algorithm = {
+    .master_xfer       = rk3x_i2c_xfer,          // 中断驱动传输
+    .master_xfer_atomic = rk3x_i2c_xfer_polling,  // 原子上下文轮询传输
+    .functionality     = rk3x_i2c_func,           // 声明支持的能力
+};
+```
+
+`functionality` 返回 `I2C_FUNC_I2C | I2C_FUNC_SMBUS_EMUL | I2C_FUNC_PROTOCOL_MANGLING`——**能力声明式设计**，上层据此决定可用操作。
+
+### 传输主流程（中断模式）
+
+```
+spin_lock_irqsave → clk_enable
+→ 循环每条 msg:
+    rk3x_i2c_setup()   // 设置 slave_addr + reg_addr
+    rk3x_i2c_start()   // 产生 Start 信号 → 触发 Start 中断
+    wait_event_timeout  // 等传输完成（超时保护）
+    → 超时: 强制 STOP + state=IDLE + 返回 -ETIMEDOUT
+    → error: 直接返回
+clk_disable → spin_unlock_irqrestore
+```
+
+### 中断处理 = 状态机
+
+```
+irq → switch (i2c->state):
+    STATE_START → handle_start: 清中断标志 → 按 mode 分流
+                  写: 使能 MBTF 中断 → state=WRITE → 填充发送缓冲
+                  读: 使能 MBRF 中断 → state=READ  → 准备读取
+    STATE_WRITE → handle_write: 全部传完 → stop；否则继续填充
+    STATE_READ  → handle_read
+    STATE_STOP  → handle_stop
+```
+
+**设计要点：**
+- 每个中断处理函数先验证中断标志是否匹配当前状态，不匹配即 `unexpected irq` 告警并清理——**防御式状态机**
+- `is_last_msg` 标记最后一条消息，决定是否发 STOP
+- 轮询模式（原子上下文）用 `disable_irq` + 轮询等待，避开睡眠
+
+### 与 YuchenOS 的关联
+
+| I2C 控制器知识点 | 项目融入 | 说明 |
+|----------------|---------|------|
+| functionality 能力声明 | `core/bootdiag.py` 健康度五档 | 先声明能力再执行，上层据此路由 |
+| 中断状态机（START/WRITE/READ/STOP） | `core/wizard.py` 10 阶段状态机 | 状态+事件+动作的转移表模式完全一致 |
+| 防御式状态校验 | `core/bootdiag.py` 结论指回日志行号 | 状态不符即告警，不静默吞掉 |
+| 超时强制 STOP 兜底 | `core/install.py` 执行超时处理 | 超时后强制复位状态，防卡死 |
+| spin_lock_irqsave 保护 | `core/partitioning.py` execute 锁 | 中断安全的临界区保护 |
+| 原子/中断双路径（xfer vs polling） | `core/irqdiag.py` 快照采集 | 同一操作的两条执行路径按需选择 |
+
+---
+
+## 29. debugfs 调试文件系统（来源：杨永达 / 嵌入式软件开发交流）
+
+### 定位
+
+debugfs 是内核**专用于调试**的虚拟文件系统，挂载在 `/sys/kernel/debug/`。与 procfs/sysfs 不同，它**不依赖严格的数据模型**，允许快速创建临时调试接口。
+
+| 用途 | 说明 |
+|------|------|
+| 快速暴露调试信息 | 寄存器值、内核变量、统计信息 |
+| 动态控制驱动行为 | 触发异常、切换调试模式 |
+
+### 开启
+
+```bash
+# 内核配置
+CONFIG_DEBUG_FS=y
+# 挂载（默认可能未挂载）
+mount -t debugfs none /sys/kernel/debug/
+```
+
+### API
+
+| 函数 | 作用 |
+|------|------|
+| `debugfs_create_dir(name, parent)` | 创建目录 |
+| `debugfs_create_file(name, mode, parent, data, fops)` | 创建文件（自定义 file_operations） |
+| `debugfs_create_u8/u16/u32/u64(name, mode, parent, value)` | **直接读写整数**——最常用 |
+| `debugfs_remove(dentry)` / `debugfs_remove_recursive` | 删除（宏别名相同） |
+
+### 驱动示例
+
+```c
+static int my_value = 42;
+
+static int __init debugfs_demo_init(void) {
+    dir_entry = debugfs_create_dir("my_debugfs", NULL);
+    file_hello = debugfs_create_file("hello", 0444, dir_entry, NULL, &hello_fops);
+    file_value = debugfs_create_u32("value", 0666, dir_entry, (u32 *)&my_value);
+    return 0;
+}
+```
+
+测试：
+
+```bash
+cat /sys/kernel/debug/my_debugfs/hello     # 读文本
+cat /sys/kernel/debug/my_debugfs/value     # 读整数 → 42
+echo 100 > /sys/kernel/debug/my_debugfs/value  # 写整数
+```
+
+### 与 YuchenOS 的关联
+
+| debugfs 知识点 | 项目融入 | 说明 |
+|--------------|---------|------|
+| 调试接口与正式接口分离 | `core/bootdiag.py` 诊断专用路径 | 诊断走独立通道，不污染正式数据流 |
+| 直接绑定内存变量（u32） | `core/shirudo.py` 就绪度检查 | 变量与文件一一绑定，读写即变量 |
+| 临时调试不依赖数据模型 | `core/irqdiag.py` 快照文件 | 诊断数据结构灵活，不要求严格 schema |
+| 运行时挂载开关 | `core/lsmcheck.py` 检查开关 | 调试能力按需启用，不常驻 |
+
+---
+
+## 30. sysfs 与设备属性模型（来源：杨永达 / 嵌入式软件开发交流）
+
+### 核心结构体链
+
+```
+kobject（设备内核对象）
+  └─ kobj_type（定义行为：release/sysfs_ops/属性表）
+       └─ attribute（属性文件：name/mode）
+            └─ show/store 回调（sysfs_ops）
+```
+
+| 结构体 | 作用 |
+|--------|------|
+| `struct kobject` | 内核对象基类，sysfs 目录的载体 |
+| `struct kobj_type` | release 回调 + sysfs_ops + 默认属性组 |
+| `struct sysfs_ops` | `show()`（读）/ `store()`（写）回调集 |
+| `struct attribute` | 属性名 + 权限 |
+| `device_attribute` | 设备属性 = attribute + show/store 绑定设备 |
+
+### 属性宏（变量名规则）
+
+```c
+DEVICE_ATTR_RW(name)   // 生成 dev_attr_name（读写）
+DEVICE_ATTR_RO(name)   // 只读
+DEVICE_ATTR_WO(name)   // 只写
+// 同理 CLASS_ATTR_* / BUS_ATTR_* / DRIVER_ATTR_*
+```
+
+**变量命名规则：** `DEVICE_ATTR_RW(x)` 生成 `dev_attr_x`，调用接口时注意变量名。日常开发主要用**设备属性**，其他属性少用。
+
+### API 三层
+
+| 层 | 函数 |
+|----|------|
+| kobject | `kobject_init_and_add` / `kobject_create_and_add` / `kobject_put`（引用计数归零触发 release）/ `kobject_del` |
+| kset | `kset_create_and_add` / `kset_unregister` |
+| 属性文件 | `sysfs_create_file` / `sysfs_create_group` / `device_create_file`（按对象类型） |
+
+### 测试
+
+```bash
+cat /sys/class/sysfs_simple/sysfs_simple/value          # 读
+echo 42 > /sys/class/sysfs_simple/sysfs_simple/set_value  # 写
+```
+
+### 与 YuchenOS 的关联
+
+| sysfs 知识点 | 项目融入 | 说明 |
+|-------------|---------|------|
+| show/store 读写回调 | `core/bootdiag.py` 结论输出 | 读=展示诊断结论，写=触发诊断动作 |
+| 属性权限分级（RO/WO/RW） | `core/shirudo.py` 就绪度 | 只读暴露状态、可写触发操作 |
+| kobject 引用计数 release | `core/auto_update.py` 清理器 | 计数归零自动释放 ↔ 生命周期自动清理 |
+| 属性按对象类型分离 | `core/peripheral_db.py` 分类查询 | Device/Class/Bus/Driver 分层 ↔ 外设分类 |
+| 设备属性为主流 | `core/hardware.py` 磁盘属性 | 设备级属性文件是 sysfs 的主战场 |
+
+---
+
+## 31. Linux 并发与竞争（来源：一口吃懂硬件）
+
+### 并发来源
+
+- 中断处理程序（可抢占当前执行）
+- 多进程/线程同时系统调用
+- 内核模块多接口被并发调用
+- SMP 多核并行
+
+### 七种处理手段对比
+
+| 手段 | 能否睡眠 | 适用场景 | 关键约束 |
+|------|---------|---------|---------|
+| **中断屏蔽** `local_irq_disable` | — | 短临界区 | 屏蔽时间必须短，不能长时间不响应中断 |
+| **原子操作** `atomic_t` | 不睡眠 | 计数器 | 保证整型操作排他性，绝不被打断 |
+| **自旋锁** `spin_lock` | 不睡眠 | 短临界区 | 持锁期间禁止阻塞；递归获取即死锁；中断中须用 `_irqsave` 变体防中断重入死锁 |
+| **读写锁** `rwlock` | 不睡眠 | 频繁读偶尔写 | 多读者并发，有写者时独占 |
+| **信号量** `down/up` | 睡眠 | 进程上下文互斥 | 新内核不再推荐直接用作互斥 |
+| **互斥锁** `mutex` | 睡眠 | 长临界区 | 驱动中最常用；允许临界区内阻塞 |
+| **完成量** `wait_for_completion/complete_all` | 睡眠 | 线程间任务通知 | 一方休眠等通知，另一方完成任务后唤醒 |
+
+### 选择铁律
+
+1. **中断上下文只能用自旋锁**——信号量会睡眠，中断中睡眠即 panic
+2. **自旋锁临界区必须小**（持锁不阻塞）；互斥锁适合临界区大的场景
+3. **驱动中最常用互斥锁**
+
+### 与 YuchenOS 的关联
+
+| 并发知识点 | 项目融入 | 说明 |
+|-----------|---------|------|
+| 短临界区用自旋、长用互斥 | `core/partitioning.py` 锁策略 | 护栏复检（短）vs 分区执行（长）的锁选择 |
+| 中断上下文禁睡眠 | `core/irqdiag.py` 采集路径 | 中断路径只能忙等/快返回，不能阻塞 |
+| `_irqsave` 防中断重入死锁 | `core/bootdiag.py` 阶段互斥 | 嵌套场景保存/恢复中断状态 |
+| 读写锁"频繁读偶尔写" | `core/peripheral_db.py` 查询缓存 | 读多写少的缓存场景 |
+| 完成量任务通知 | `core/auto_update.py` 更新等待 | 更新完成通知等待方 |
+| 原子计数防打断 | `core/kernel_sync.py` 版本计数 | 计数操作的排他性保证 |
+
+---
+
+## 32. Linux 内核链表（来源：一口吃懂硬件）
+
+### 结构设计
+
+```c
+struct list_head {
+    struct list_head *next, *prev;
+};
+```
+
+**双向循环链表**：最后一个节点的 next 指向头节点，头节点的 prev 指向最后一个节点。`list_head` 是**通用节点**（"钩子"），嵌入自定义结构体即可组织成链表；链表头本身不携带数据。
+
+### 初始化
+
+```c
+struct list_head my_list = LIST_HEAD_INIT(my_list);  // 直接初始化
+// 或
+struct list_head my_list;
+INIT_LIST_HEAD(&my_list);
+```
+
+### 核心操作
+
+| 操作 | 宏 | 说明 |
+|------|-----|------|
+| 头部插入 | `list_add(new, head)` | 插在 head 之后 |
+| 尾部插入 | `list_add_tail(new, head)` | 插在 head 之前（循环链表视角） |
+| 删除 | `list_del(node)` | 只摘链，**不释放内存**，需手动 kfree |
+| 遍历 | `list_for_each_entry(pos, head, member)` | 普通遍历 |
+| 安全遍历 | `list_for_each_entry_safe(pos, n, head, member)` | 遍历中删除安全 |
+| 空判断 | `list_empty(head)` | — |
+| 结构体取回 | `list_entry(ptr, type, member)` | 从 list_head 指针反查宿主结构体 |
+
+### safe 版本的重要性
+
+```c
+list_for_each_entry_safe(pos, n, &my_list, list) {
+    if (pos->data == 123) {
+        list_del(&pos->list);   // 安全删除
+        kfree(pos);
+    }
+}
+```
+
+普通遍历中删除当前节点后 `pos->next` 就是野指针；safe 版本用 `n` 提前保存下一个节点。**建议默认用 safe 版本**。
+
+### 与 YuchenOS 的关联
+
+| 链表知识点 | 项目融入 | 说明 |
+|-----------|---------|------|
+| 通用节点嵌入宿主结构 | `core/bootdiag.py` 诊断规则链表 | 规则节点嵌入宿主，链表与规则一体 |
+| list_entry 反查宿主 | `core/hardware.py` 磁盘链表 | 从节点指针取回完整磁盘对象 |
+| safe 遍历防野指针 | `core/auto_update.py` 清理遍历 | 清理列表时边遍历边删除必须 safe |
+| 删除不释放内存 | `core/software_sync.py` 版本列表 | 摘链与释放分离，两阶段管理 |
+| 循环链表头无数据 | `core/wizard.py` 阶段链表 | 头节点仅作锚点 |
+
+---
+
+## 33. devres 设备资源管理（来源：一口吃懂硬件）
+
+### 问题背景
+
+probe 中分配 irq/regulator/gpio 等资源，失败时要 goto 一长串错误标签逐个释放——**容易漏释放导致泄漏**。
+
+### devres 解法
+
+设备资源管理机制，类似**垃圾回收器**：资源在驱动的 probe/remove 时统一处理，分配后**无需关心释放**。
+
+Linux 设备资源：Power、Clock、Memory、GPIO、IRQ、DMA、虚拟地址空间。
+
+### devm 前缀 API 家族
+
+| 资源类 | 代表 API |
+|--------|---------|
+| Clock | `devm_clk_get` / `devm_clk_put` |
+| DMA | `dmam_alloc_coherent` / `dmam_pool_create` |
+| GPIO | `devm_gpiod_get` / `devm_gpiod_put` |
+| IRQ | `devm_request_irq` / `devm_free_irq` / `devm_request_threaded_irq` |
+| Memory | `devm_kzalloc` / `devm_kfree` / `devm_kstrdup` |
+| IO region | `devm_request_mem_region` / `devm_release_mem_region` |
+| IOMAP | `devm_ioremap` / `devm_ioremap_resource` / `devm_iounmap` |
+| Regulator | `devm_regulator_get` / `devm_regulator_put` |
+| Pinctrl | `devm_pinctrl_get` / `devm_pinctrl_put` |
+| PCI | `pcim_enable_device` / `pcim_iomap_regions` |
+
+### 对比：新旧 probe
+
+```c
+// 旧式：goto 错误标签链（exit_put_clk → exit_kfree → exit_release → ...）
+clk = clk_get(&pdev->dev, "csi_clk");
+base = ioremap(res->start, resource_size(res));
+// 失败路径要逐个逆序释放...
+
+// devres：分配即注册，remove 时统一回收
+clk = devm_clk_get(&pdev->dev, "csi_clk");
+base = devm_ioremap(&pdev->dev, res->start, resource_size(res));
+// probe 失败直接 return，释放交给框架
+```
+
+### 结论
+
+除旧代码外大部分驱动都用 devres 接口——**代码更简洁、不易内存泄漏**。
+
+### 与 YuchenOS 的关联
+
+| devres 知识点 | 项目融入 | 说明 |
+|-------------|---------|------|
+| 分配即注册、remove 统一回收 | `core/auto_update.py` 清理器 | 资源生命周期框架化管理 |
+| 消除 goto 错误标签链 | `core/install.py` 错误处理 | 线性流程替代逆序释放链 |
+| 资源按类别分 API | `core/hardware.py` 资源分类 | 时钟/中断/内存分门别类管理 |
+| 防泄漏的核心收益 | `core/partitioning.py` 分区回滚 | 失败路径资源不遗漏 |
+| dmam 前缀 DMA 专用 | `core/payloadcheck.py` 载荷校验 | DMA 资源的独立管理族 |
+
+---
+
+## 34. Camera 驱动分析：OV13850（来源：一口吃懂硬件）
+
+> 第 26 节 RTC 是「I2C + RTC 子系统」组合，本节是「I2C + V4L2 子系统」组合——同一个 I2C 底座，不同子系统上层。
+
+### probe 三步
+
+```c
+static int ov13850_probe(struct i2c_client *client, const struct i2c_device_id *id) {
+    ov13850_filltimings(&ov13850_custom_config);          // 填充时序信息
+    v4l2_i2c_subdev_init(&ov13850.sd, client, &ops);      // 初始化 v4l2_subdev
+    ov13850.sd.flags |= V4L2_SUBDEV_FL_HAS_DEVNODE;       // 声明有设备节点
+    mutex_init(&ov13850.lock);                            // 并发保护
+    return 0;
+}
+```
+
+### 回调集注册（config 结构体）
+
+```c
+static struct ov_camera_module_custom_config ov13850_custom_config = {
+    .start_streaming = ov13850_start_streaming,   // sensor 开始输出数据流
+    .stop_streaming  = ov13850_stop_streaming,    // 停止输出
+    .s_ctrl = ov13850_s_ctrl,                    // 设置控制
+    .g_timings = ov13850_g_timings,              // 获取时序
+    .check_camera_id = ov13850_check_camera_id,   // 读 sensor ID
+    .s_vts = ov13850_auto_adjust_fps,             // 自动调刷新率
+    .power_up_delays_ms = {5, 20, 0},             // 上电时序延迟（core→sensor→...）
+    .exposure_valid_frame = {4, 4},               // 曝光参数生效帧数
+};
+```
+
+**回调基本都是去设置寄存器**——sensor 端驱动的核心就是参数控制。
+
+### 开启数据流
+
+```c
+static int ov13850_start_streaming(struct ov_camera_module *cam_mod) {
+    ov13850_g_VTS(cam_mod, &cam_mod->vts_min);          // 读最小行周期
+    mutex_lock(&cam_mod->lock);
+    ov_camera_module_write_reg(cam_mod, 0x0100, 1);     // 0x0100: 0=standby 1=streaming
+    mutex_unlock(&cam_mod->lock);
+    msleep(25);                                        // 等待生效
+    return 0;
+}
+```
+
+### 架构结论
+
+**sensor 驱动不复杂**——主要做参数与控制；sensor 生产数据，**数据处理交给 ISP**。
+
+### 与 YuchenOS 的关联
+
+| Camera 驱动知识点 | 项目融入 | 说明 |
+|------------------|---------|------|
+| config 结构体集中注册回调 | `core/bootdiag.py` STAGE_RULES | 配置结构体集中声明回调集 |
+| power_up_delays 上电时序 | `core/install.py` 安装时序 | 阶段间延迟声明驱动执行节奏 |
+| 读 ID 校验身份 | `core/peripheral.py` VID:PID 核对 | 身份校验是 probe 第一步 |
+| mutex 保护寄存器写 | `core/partitioning.py` execute 锁 | 共享寄存器并发写保护 |
+| sensor 产数据 / ISP 处理 | `core/bootdiag.py` 分层诊断 | 数据生产与处理分层解耦 |
+| standby/streaming 状态位 | `core/shirudo.py` 就绪度状态 | 单一寄存器位切换工作模式 |
