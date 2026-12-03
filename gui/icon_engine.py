@@ -2,10 +2,11 @@
 """
 gui/icon_engine.py — YuchenOS 图标引擎
 ========================================
-基于 LingmoUI / elementary OS / Breeze 图标设计规范：
-- 48x48 画布，stroke-width: 2px，rounded corners
-- 语义色 token：accent(蓝), success(绿), warning(黄), danger(红)
-- 统一的视觉权重与间距
+设计规范：MIUI/HyperOS 风格（已锁定 v1.0）
+- 48x48 画布，圆角正方形 rx=12，对角线渐变背景
+- 白色线性图标 stroke-width=1.5，fill="none"
+- 轻微阴影 feDropShadow
+- 12 色固定调色板（详见 docs/ICON_SPEC.md）
 """
 from __future__ import annotations
 import os
@@ -33,16 +34,19 @@ class IconColor:
 
 
 class IconEngine:
-    """图标引擎 — 加载/缓存/渲染 SVG 图标为 QIcon"""
+    """图标引擎 — 加载/缓存/渲染 SVG 图标为 QIcon
+    
+    默认使用 gui/icons/ui_style/ 目录下的 MIUI 风格图标。
+    """
 
     def __init__(self, icon_dir: str = None):
-        self._icon_dir = icon_dir or os.path.join(os.path.dirname(__file__), "icons")
+        self._icon_dir = icon_dir or os.path.join(os.path.dirname(__file__), "icons", "ui_style")
         self._cache: Dict[str, dict] = {}
         self._load_registry()
 
     def _load_registry(self):
         """加载图标注册表"""
-        manifest_path = os.path.join(self._icon_dir, "manifest.json")
+        manifest_path = os.path.join(self._icon_dir, "..", "manifest.json")
         if os.path.exists(manifest_path):
             import json
             try:
@@ -54,13 +58,22 @@ class IconEngine:
                 pass
 
     def get_icon(self, name: str, color: str = IconColor.ACCENT, size: int = 24) -> "QIcon":
-        """获取图标对象"""
+        """获取图标对象
+        
+        Args:
+            name: 图标名称（对应 ui_style/*.svg 文件名）
+            color: 颜色覆盖（MIUI 图标自带渐变，此参数仅作备选）
+            size: 目标尺寸
+        
+        Returns:
+            QIcon 对象，未找到时返回空 QIcon
+        """
         try:
             from PySide6.QtGui import QIcon
         except ImportError:
             return None
 
-        cache_key = f"{name}_{color}_{size}"
+        cache_key = f"{name}_{size}"
         if cache_key in self._cache:
             return self._cache[cache_key]
 
@@ -68,16 +81,16 @@ class IconEngine:
         if not svg_path:
             return QIcon()
 
-        icon = self._svg_to_qicon(svg_path, color, size)
+        icon = self._svg_to_qicon(svg_path, size)
         self._cache[cache_key] = icon
         return icon
 
     def _find_svg(self, name: str) -> Optional[str]:
-        """查找 SVG 文件"""
-        search_dirs = [self._icon_dir]
-        enhanced_dir = os.path.join(self._icon_dir, "enhanced")
-        if os.path.exists(enhanced_dir):
-            search_dirs.append(enhanced_dir)
+        """查找 SVG 文件，优先从 ui_style 目录查找"""
+        search_dirs = [
+            self._icon_dir,  # gui/icons/ui_style/
+            os.path.join(self._icon_dir, ".."),  # gui/icons/
+        ]
 
         patterns = [
             f"{name}.svg",
@@ -92,25 +105,23 @@ class IconEngine:
                     return os.path.join(d, matches[0])
         return None
 
-    def _svg_to_qicon(self, svg_path: str, color: str, size: int) -> "QIcon":
-        """将 SVG 文件转换为带颜色的 QIcon"""
+    def _svg_to_qicon(self, svg_path: str, size: int) -> "QIcon":
+        """将 SVG 文件转换为 QIcon（保持原有渐变色）"""
         from PySide6.QtGui import QIcon, QPixmap
         from PySide6.QtCore import Qt
 
         with open(svg_path, 'r', encoding='utf-8') as f:
             svg_content = f.read()
 
-        colored_svg = self._apply_color(svg_content, color)
-        b64 = base64.b64encode(colored_svg.encode()).decode()
+        b64 = base64.b64encode(svg_content.encode()).decode()
         header = f"data:image/svg+xml;base64,{b64}".encode()
 
         pm = QPixmap(size, size)
         pm.loadFromData(header)
         if pm.isNull():
-            # fallback: 尝试不带base64的方式
-            temp_path = os.path.join("/tmp", f"yuchenos_icon_{hash(svg_path)}_{color}.svg")
+            temp_path = os.path.join("/tmp", f"yuchenos_icon_{hash(svg_path)}.svg")
             with open(temp_path, 'w') as tf:
-                tf.write(colored_svg)
+                tf.write(svg_content)
             pm.load(temp_path)
             try:
                 os.remove(temp_path)
@@ -121,17 +132,6 @@ class IconEngine:
             return QIcon()
 
         return QIcon(pm.scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-
-    @staticmethod
-    def _apply_color(svg: str, color: str) -> str:
-        """在 SVG 中替换 currentColor 和颜色属性"""
-        # 替换 stroke="currentColor" → 实际颜色
-        svg = svg.replace('stroke="currentColor"', f'stroke="{color}"')
-        # 替换 fill="currentColor" → 实际颜色  
-        svg = svg.replace('fill="currentColor"', f'fill="{color}"')
-        # 移除未使用的颜色定义
-        svg = re.sub(r'stroke="#[^"]*?"(?![^<]*</g>)', f'stroke="{color}"', svg)
-        return svg
 
     def get_all_icons(self) -> list:
         """返回所有已注册的图标"""

@@ -56,17 +56,26 @@ class YuchenInstallerQt(QMainWindow):
         self._refresh()
         self._render()
 
-    def _make_icon(self, name: str, color: str = IconColor.ACCENT, size: int = 20) -> QIcon:
-        """从图标引擎获取带颜色的 QIcon。"""
-        return self._icon_engine.get_icon(name, color, size)
+    def _make_icon(self, name: str, color: str = None, size: int = 20) -> QIcon:
+        """从图标引擎获取 MIUI 风格图标
+        
+        Args:
+            name: 图标名称（对应 ui_style/*.svg）
+            color: 颜色覆盖（MIUI 图标自带渐变，默认不使用）
+            size: 目标尺寸
+        
+        Returns:
+            QIcon 对象
+        """
+        return self._icon_engine.get_icon(name, size=size)
 
     def _update_stage_title(self):
-        """更新标题栏显示当前阶段。"""
+        """更新标题栏显示当前阶段图标+名称。"""
         stage = getattr(self.w, 'stage', 'WELCOME')
         title = self.STAGE_TITLES.get(stage, stage)
         icon_name = self.STAGE_ICONS.get(stage)
         if icon_name:
-            icon = self._make_icon(icon_name, color="#2e5cf6", size=20)
+            icon = self._make_icon(icon_name, size=20)
             if not icon.isNull():
                 self.title_lbl.setIcon(icon)
                 self.title_lbl.setIconSize(QSize(20, 20))

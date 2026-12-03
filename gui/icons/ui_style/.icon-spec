@@ -1,0 +1,24 @@
+# YuchenOS Icon Design System Specification
+# ==========================================
+# 
+# 设计规范（不可更改）:
+# - 容器: 圆角正方形 rx=12, 48x48 画布, 内容区 32x32 (偏移 8px)
+# - 渐变: 对角线 0%→100%, 双色线性渐变
+# - 图标: 白色描边 stroke-width=1.5, fill="none"
+# - 阴影: feDropShadow dx=0 dy=2 stdDeviation=2 opacity=0.15
+# - 字体: 配套文字使用系统默认无衬线字体
+#
+# 配色板 (12 色):
+name            gradient_c1        gradient_c2
+welcome         #FF6B6B (珊瑚红)   #EE5A5A
+language        #4ECDC4 (青绿)     #44A08D
+keyboard        #667eea (紫罗兰)   #764ba2
+disk            #F093FB (粉红)     #F5576C
+mirror          #4facfe (天蓝)     #00f2fe
+user            #FA709A (粉橘)     #FEE140 (金黄)
+advanced        #a18cd1 (淡紫)     #fbc2eb
+peripheral      #84fab0 (薄荷绿)   #8fd3f4
+install         #ffecd2 (暖杏)     #fcb69f
+done            #11998e (翠绿)     #38ef7d
+arrow-left      #bdc3c7 (银灰)     #2c3e50 (深蓝)
+arrow-right     #667eea (紫罗兰)   #764ba2
