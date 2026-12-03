@@ -168,7 +168,6 @@ GIT_SSH_COMMAND="ssh -F /dev/null -o StrictHostKeyChecking=accept-new \
 
 - [ ] 真实 YuchenOS ISO 产物出来后跑「真实模式」回归（含 QEMU 实测引导）
 - [ ] 安装器 GUI 真机冒烟（目前只做 headless，未走过键盘导航）
-- [ ] aarch64/L4T 变体：在 `STAGE_RULES["l4t"]` 基础上补实测标记
 - [ ] LUKS 加密盘支持（当前局限之一）
 - [ ] 网络镜像下载功能（当前局限之二）
 

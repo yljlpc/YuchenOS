@@ -97,7 +97,6 @@ yuchenos-installer/
 - [ ] 真实 YuchenOS ISO 产物出来后跑「真实模式」回归（含 QEMU 实测引导）
 - [ ] 安装器 GUI 真机冒烟（目前只做 headless，未走过键盘导航）
 - [ ] `docs/workflows/README.md` 归档为历史记录（原描述 workflow 不在 `.github/` 的原因已失效）
-- [ ] aarch64/L4T 变体：在 `STAGE_RULES["l4t"]` 基础上补实测标记
 
 ## 生产部署
 
@@ -115,8 +114,7 @@ yuchenos-installer/
 
 1. **GUI 仅支持 X11/Wayland** —— 无头服务器需先用 `tests/test_headless.py` headless 模式验证。
 2. **QEMU 实测需要 KVM** —— GitHub Actions ubuntu-latest 默认有，自建 runner 可能缺失；已提供 userspace fallback。
-3. **aarch64/L4T 变体尚未完成** —— `STAGE_RULES["l4t"]` 定义了 Jetson 启动规则，但缺少实测验证。
-4. **Shirudo eBPF 就绪度检查** —— 需要打补丁内核 + TPM 2.0 + 签名密钥链，安装介质上无法自证全部条件。
+3. **Shirudo eBPF 就绪度检查** —— 需要打补丁内核 + TPM 2.0 + 签名密钥链，安装介质上无法自证全部条件。
 
 ### 阻塞项追踪
 

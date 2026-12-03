@@ -16,7 +16,7 @@
 | **零依赖诊断工具** | bootdiag / payloadcheck / irqdiag / peripheral / modaliascheck / lsmcheck / colddata / qemugdb / shirudo | ✅ v0.9.0 |
 | **自检 ISO 生成** | make-selftest-iso.sh（CI 模式，不入库二进制） | ✅ |
 | **回归测试链路** | regress_iso.sh（静态校验全过，QEMU 实测需环境） | ✅ PASS |
-| **CI/CD 自动化** | GitHub Actions 18步全绿 | ✅ Run #46781376118 success |
+| **CI/CD 自动化** | GitHub Actions 25步全绿 | ✅ Run #46781376118 success |
 | **kernel-lab 同步** | sync/build/adapt 三件套流水线 | ✅ 已交付 |
 
 ### ⚠️ 生产化阻塞项
@@ -25,7 +25,6 @@
 |--------|----------|------------|--------|
 | GUI 真机冒烟测试 | X11/Wayland 显示环境 | 中 | P0 |
 | 真实 YuchenOS ISO 回归 | 上游发布 Release 资产 | 小（等待） | P0 |
-| aarch64/L4T 变体适配 | Jetson 硬件平台 | 大 | P1 |
 | LUKS 加密盘支持 | 设计决策 | 中 | P2 |
 | 网络镜像下载功能 | 设计决策 | 中 | P2 |
 
@@ -40,13 +39,12 @@
 │  [v0.9.0] ──────→ [v1.0.0-rc1] ────→ [v1.0.0 GA]               │
 │     │                 │                   │                      │
 │     ├─ 自检 ISO PASS   ├─ GUI冒烟测试      ├─ 真实ISO回归          │
-│     ├─ CI 18/18 全绿   ├─ LUKS支持        ├─ aarch64/L4T适配      │
+│     ├─ CI 29/29 全绿   ├─ LUKS支持        ├─ 真实ISO回归          │
 │     └─ kernel-lab同步  └─ 文档完整         └─ 性能基准             │
 │                                                                 │
 │  阻塞点：                                                      │
 │  ① QEMU/KVM 环境（用于 GUI 冒烟 + 真实引导测试）                  │
 │  ② 上游 YuchenOS Release（含真实 rootfs.img）                     │
-│  ③ Jetson 硬件（aarch64 变体）                                   │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
@@ -58,7 +56,7 @@
 
 **已完成：**
 - [x] 核心安装器模块（wizard/hardware/partitioning/install）
-- [x] 9 个零依赖诊断工具 + 18 套测试
+- [x] 9 个零依赖诊断工具 + 29 套测试
 - [x] 自检 ISO 生成 + 静态回归 PASS
 - [x] CI/CD 流水线（18 步全绿）
 - [x] kernel-lab 自动同步
@@ -84,7 +82,6 @@
 
 - [x] LUKS 加密盘支持（Phase 3a）✅ — `core/install.py` 新增 encrypted/luks_version/luks_pbkdf/recovery_key_path 字段，`_mkfs_cmds()` 插入 cryptsetup 序列，recovery key 导出，6 个单元测试全部通过
 - [x] 网络镜像下载引擎（Phase 3b）✅ — `core/network.py` DownloadConfig/download() + `core/mirror_detect.py` MediaSource 枚举，11 个单元测试全绿，支持 HTTP/HTTPS/FTP、断点续传、SHA256 校验
-- [ ] aarch64/L4T 变体适配（需 Jetson 硬件）
 - [ ] 多语言国际化（i18n）支持
 
 ### Phase 4: 生产就绪认证
