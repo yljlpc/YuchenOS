@@ -1098,6 +1098,7 @@ class YuchenInstallerQt(QMainWindow):
 
         # 安装日志查看器（参照 deepin v25 实时日志）
         log_card = LingmoCard("安装日志")
+        log_row = QHBoxLayout()
         self.install_log = QTextEdit()
         self.install_log.setReadOnly(True)
         self.install_log.setMaximumHeight(150)
@@ -1106,7 +1107,13 @@ class YuchenInstallerQt(QMainWindow):
             f"background: {v['surface_1']}; color: {v['fg']};"
             f" font-family: 'Monospace'; font-size: 11px;"
         )
-        log_card.add_widget(self.install_log)
+        log_row.addWidget(self.install_log, 1)
+
+        # 日志导出按钮（参照 deepin v25 日志导出）
+        export_btn = QPushButton("导出日志")
+        export_btn.clicked.connect(self._export_install_log)
+        log_row.addWidget(export_btn)
+        log_card.add_layout(log_row)
         self.body_layout.addWidget(log_card)
 
         # 安装期间细粒度进度
@@ -1428,6 +1435,30 @@ class YuchenInstallerQt(QMainWindow):
         # 同步执行（dry-run 很快；真写时 GUI 短暂卡顿但不崩）
         ok = self.w.install()
         self._on_install_finished(ok)
+
+    def _export_install_log(self) -> None:
+        """导出安装日志到文件（参照 deepin v25 日志导出）。"""
+        if not hasattr(self, "install_log"):
+            return
+        log_text = self.install_log.toPlainText()
+        if not log_text or "安装开始后" in log_text:
+            self.button_row.set_status("暂无日志可导出", kind="warning")
+            return
+        import datetime
+        timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        filename = f"yuchenos-install-{timestamp}.log"
+        # 写到 /tmp（安装介质上 /home 可能不存在）
+        path = os.path.join("/tmp", filename)
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(log_text)
+            self.button_row.set_status(
+                f"✓ 日志已导出到 {path}", kind="success",
+            )
+        except OSError as e:
+            self.button_row.set_status(
+                f"✗ 导出失败：{e}", kind="danger",
+            )
 
     def _on_install_finished(self, ok: bool) -> None:
         self.next_btn.setEnabled(True)
