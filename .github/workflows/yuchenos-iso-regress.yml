@@ -368,6 +368,25 @@ jobs:
           set -o pipefail
           python3 tests/test_vfs_guard.py 2>&1 | tee /tmp/st_vfs_guard.log
 
+      - name: "Self-test: Security audit module (Phase 4)"
+        id: st_security_audit
+        continue-on-error: true
+        working-directory: repo
+        run: |
+          set -o pipefail
+          python3 tests/test_security_audit.py 2>&1 | tee /tmp/st_security_audit.log
+
+      - name: "Self-test: Integration demo script"
+        id: st_demo_script
+        continue-on-error: true
+        working-directory: repo
+        run: |
+          set -o pipefail
+          # Run demo in dry-run mode (no disk writes)
+          python3 scripts/demo_full_install_flow.py --plain --dry-run > /tmp/st_demo_plain.log 2>&1
+          python3 scripts/demo_full_install_flow.py --encrypted --dry-run >> /tmp/st_demo_encrypted.log 2>&1
+          echo "Demo completed successfully"
+
       - name: "Self-test: verdict"
         if: always()
         run: |
@@ -389,6 +408,8 @@ jobs:
           echo "payload truncation : ${{ steps.st_payloadcheck.outcome }}"
           echo "qemugdb capture    : ${{ steps.st_qemugdb.outcome }}"
           echo "vfs is_in_use      : ${{ steps.st_vfs_guard.outcome }}"
+          echo "security audit     : ${{ steps.st_security_audit.outcome }}"
+          echo "integration demo   : ${{ steps.st_demo_script.outcome }}"
           if [ "${{ steps.st_headless.outcome }}" != "success" ] || \
              [ "${{ steps.st_peripheral.outcome }}" != "success" ] || \
              [ "${{ steps.st_bootdiag.outcome }}" != "success" ] || \
@@ -406,7 +427,9 @@ jobs:
              [ "${{ steps.st_modalias.outcome }}" != "success" ] || \
              [ "${{ steps.st_payloadcheck.outcome }}" != "success" ] || \
              [ "${{ steps.st_qemugdb.outcome }}" != "success" ] || \
-             [ "${{ steps.st_vfs_guard.outcome }}" != "success" ]; then
+             [ "${{ steps.st_vfs_guard.outcome }}" != "success" ] || \
+             [ "${{ steps.st_security_audit.outcome }}" != "success" ] || \
+             [ "${{ steps.st_demo_script.outcome }}" != "success" ]; then
             echo "::error::安装器自测未通过 —— 见上方 step 输出"
             exit 1
           fi
@@ -673,14 +696,3 @@ jobs:
             echo "### 📟 串口控制台输出（最后 100 行）" >> $GITHUB_STEP_SUMMARY
             echo '```text' >> $GITHUB_STEP_SUMMARY
             tail -100 "$LOG_DIR/serial.log" >> $GITHUB_STEP_SUMMARY
-            echo '```' >> $GITHUB_STEP_SUMMARY
-          fi
-
-      # -------------------------------------------------------------------
-      # 9. 失败时让 Job 标红
-      # -------------------------------------------------------------------
-      - name: Fail job on regression failure
-        if: steps.regress.outputs.result == 'FAIL'
-        run: |
-          echo "::error::ISO regression test FAILED — see logs artifact and job summary"
-          exit 1

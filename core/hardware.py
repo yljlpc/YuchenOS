@@ -72,6 +72,7 @@ class Disk:
 # 探测实现
 # ---------------------------------------------------------------------------
 def _run(cmd: list[str], timeout: int = 20) -> Optional[str]:
+    """安全执行外部命令并返回 stdout；失败或超时返回 None。"""
     try:
         r = subprocess.run(
             cmd, capture_output=True, text=True, timeout=timeout, check=False

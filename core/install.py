@@ -194,16 +194,23 @@ class InstallPlan:
     recovery_key_path: str = ""              # recovery key 导出路径
 
     def to_dict(self) -> dict:
+        """序列化 InstallPlan 为字典（供 JSON 持久化或调试）。"""
         return asdict(self)
 
     def save(self, path: str) -> None:
+        """将 InstallPlan 写入 JSON 文件，支持中断后恢复或事后审计。"""
         with open(path, "w") as f:
             json.dump(self.to_dict(), f, ensure_ascii=False, indent=2)
 
 
 def _mkfs_cmds(plan: InstallPlan) -> list[str]:
+    """生成格式化命令序列（含可选 LUKS 加密层）。
+
+    若 plan.encrypted=True，先执行 luksFormat/open，后续 mkfs 均作用于
+    /dev/mapper/encrypted_root；否则直接在 target_root 上操作。
+    """
     cmds = []
-    
+
     # LUKS 加密层：在 mkfs 之前格式化并打开映射
     if plan.encrypted and plan.target_root:
         mapper_name = "encrypted_root"
