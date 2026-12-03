@@ -959,6 +959,67 @@ class YuchenInstallerQt(QMainWindow):
     def _page_install(self):
         v = self._theme.values
         self._collect_form()
+
+        # 安装前最终确认汇总（参照 openKylin v3.0 安装前确认页）
+        summary_card = LingmoCard("安装配置确认")
+        w = self.w
+        fs_type = {"ext4": "ext4", "btrfs": "btrfs"}.get(w.root_fs, "ext4")
+        pkg_names = ["标准", "最小", "完整"]
+        summary_lines = [
+            f"  目标磁盘：{w.target_disk or '(未选择)'}",
+            f"  分区布局：{w.disk_layout}",
+            f"  引导模式：{w.boot_mode.upper()}",
+            f"  文件系统：{fs_type}",
+            f"  Swap：{w.swap_size}",
+            f"  磁盘加密：{'LUKS2' if w.use_luks else '无'}",
+            f"  GRUB 超时：{w.grub_timeout} 秒  主题：{w.grub_theme}",
+            f"  软件包：{pkg_names[w.pkg_profile]}",
+            f"  语言：{w.lang}  时区：{w.timezone}",
+            f"  主机名：{w.hostname}  用户：{w.first_user}",
+            f"  网络接口：{w.net_iface}",
+            f"  写盘模式：{'真实写盘' if self.allow_write else 'DRY-RUN（预览）'}",
+        ]
+        summary_lbl = QLabel("\n".join(summary_lines))
+        summary_lbl.setStyleSheet(
+            f"color: {v['fg']}; background: transparent; font-size: 12px;"
+        )
+        summary_card.add_widget(summary_lbl)
+        self.body_layout.addWidget(summary_card)
+
+        # 磁盘空间估算（参照 deepin v25 磁盘空间检查）
+        disk_card = LingmoCard("磁盘空间估算")
+        disk_lines = ["预估安装大小："]
+        if w.target_disk and w.disks:
+            disk = next((d for d in w.disks if d.name == w.target_disk), None)
+            if disk:
+                # 估算：rootfs 约 4GB + swap + EFI 512MB
+                est_root = 4  # GB
+                est_efi = 0.5  # GB
+                est_swap = 0
+                if w.swap_size == "auto":
+                    est_swap = max(2, min(8, disk.size_bytes // (1024**3) // 8))
+                elif w.swap_size.endswith("G"):
+                    est_swap = int(w.swap_size[:-1] or 0)
+                est_total = est_root + est_efi + est_swap
+                disk_lines.append(f"  根分区：~{est_root} GB")
+                disk_lines.append(f"  EFI 分区：~{est_efi} GB")
+                if est_swap > 0:
+                    disk_lines.append(f"  Swap：~{est_swap} GB")
+                disk_lines.append(f"  总计：~{est_total:.1f} GB")
+                disk_lines.append(f"  可用空间：{hardware.format_size(disk.size_bytes)}")
+                if disk.size_bytes / (1024**3) < est_total:
+                    disk_lines.append(
+                        "  ⚠ 可用空间不足，建议选择更大磁盘"
+                    )
+                else:
+                    disk_lines.append("  ✓ 空间充足")
+        disk_lbl = QLabel("\n".join(disk_lines))
+        disk_lbl.setStyleSheet(
+            f"color: {v['fg']}; background: transparent; font-size: 12px;"
+        )
+        disk_card.add_widget(disk_lbl)
+        self.body_layout.addWidget(disk_card)
+
         if getattr(self.w, "plan", None) and self.w.plan.mount_table:
             plan_card = LingmoCard("分区方案")
             lines = ["分区方案："]
