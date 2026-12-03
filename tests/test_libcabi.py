@@ -26,13 +26,14 @@ import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+
 from core import libcabi
 
 
 # ---------------------------------------------------------------------------
 # 合成 ELF 构造
 # ---------------------------------------------------------------------------
-def _synth_elf(versions: list, provided: list = None, machine: int = 62) -> bytes:
+def _synth_elf(versions: list, provided: list | None = None, machine: int = 62) -> bytes:
     """构造一个含 `.gnu.version_r` / `.gnu.version_d` 的最小 ELF64。
 
     versions  : 该二进制**要求**的版本名（写入 verneed）
@@ -139,7 +140,7 @@ def _synth_elf(versions: list, provided: list = None, machine: int = 62) -> byte
     return bytes(blob)
 
 
-def _write_elf(path: str, versions: list, provided: list = None) -> None:
+def _write_elf(path: str, versions: list, provided: list | None = None) -> None:
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "wb") as f:
         f.write(_synth_elf(versions, provided))

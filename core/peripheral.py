@@ -153,7 +153,7 @@ class PeripheralAdvice:
 def _read(path: str) -> str:
     """读一个 sysfs 小文件，失败返回空串（权限/不存在都属正常）。"""
     try:
-        with open(path, "r", encoding="utf-8", errors="replace") as f:
+        with open(path, encoding="utf-8", errors="replace") as f:
             return f.read().strip()
     except OSError:
         return ""
@@ -278,7 +278,7 @@ def advise(dev: UsbDevice) -> PeripheralAdvice:
     if dev.is_vendor_specific_only:
         a.risk = "high"
         a.title = f"{dev.display_name} 为厂商自定义接口，Linux 无通用驱动"
-        a.actions.append("优先查开源实现：usb-rea lookup %s" % dev.vid_pid)
+        a.actions.append(f"优先查开源实现：usb-rea lookup {dev.vid_pid}")
         a.actions.append("若确无实现，可用 usb-rea 抓包逆向生成 pyusb 脚本"
                          "（见 docs/外设协议逆向指南.md）")
         a.warnings.append("依据：所有接口类的 bInterfaceClass 均为 0xff（厂商自定义），"
@@ -288,9 +288,8 @@ def advise(dev: UsbDevice) -> PeripheralAdvice:
     # 混合类（含厂商自定义）→ 中风险
     a.risk = "medium"
     a.title = f"{dev.display_name} 含厂商自定义接口，Linux 支持情况未知"
-    a.actions.append("先查开源实现：usb-rea lookup %s" % dev.vid_pid)
-    a.warnings.append("依据：接口类为 %s，其中包含厂商自定义类"
-                      % dev.class_text)
+    a.actions.append(f"先查开源实现：usb-rea lookup {dev.vid_pid}")
+    a.warnings.append(f"依据：接口类为 {dev.class_text}，其中包含厂商自定义类")
     if dev.serial:
         a.actions.append(f"本机序列号：{dev.serial}（排查时一并记录）")
     return a

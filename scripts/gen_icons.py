@@ -5,11 +5,11 @@ scripts/gen_icons.py — YuchenOS 图标自动生成器
 自动从 Lucide/Material Symbols 获取路径数据，生成 MIUI 风格 SVG 图标。
 遵循雨晨图标设计规范（docs/ICON_SPEC.md）。
 """
+import argparse
+import json
 import os
 import sys
-import json
-import argparse
-from typing import Dict, Optional, List
+from typing import Optional
 
 # 项目根目录
 _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -17,7 +17,7 @@ if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 
 # 固定配色板（锁定，不可更改）
-PALETTES: Dict[str, Dict[str, str]] = {
+PALETTES: dict[str, dict[str, str]] = {
     "welcome":     {"c1": "#FF6B6B", "c2": "#EE5A5A"},
     "language":    {"c1": "#4ECDC4", "c2": "#44A08D"},
     "keyboard":    {"c1": "#667eea", "c2": "#764ba2"},
@@ -43,7 +43,7 @@ def get_lucide_path(icon_name: str) -> Optional[str]:
         url = f"https://raw.githubusercontent.com/lucide-icons/lucide/main/icons/{icon_name}.svg"
         with urllib.request.urlopen(url, timeout=5) as resp:
             svg_content = resp.read().decode('utf-8')
-        
+
         # 提取所有 path 元素
         import re
         paths = re.findall(r'<path[^>]*d="([^"]+)"[^>]*>', svg_content)
@@ -60,11 +60,10 @@ def get_lucide_path(icon_name: str) -> Optional[str]:
 def get_material_path(icon_name: str) -> Optional[str]:
     """从 Material Symbols 获取路径（备用）"""
     try:
-        import urllib.request
         # Material Symbols 使用不同的 API
         url = f"https://fonts.googleapis.com/icon?family=Material+Symbols+Outlined&icon={icon_name.replace(' ', '+')}"
         # 简化处理：返回占位符
-        return f'<circle cx="12" cy="12" r="10" stroke="white" stroke-width="1.5" fill="none"/>'
+        return '<circle cx="12" cy="12" r="10" stroke="white" stroke-width="1.5" fill="none"/>'
     except Exception:
         return None
 
@@ -72,7 +71,7 @@ def get_material_path(icon_name: str) -> Optional[str]:
 def generate_svg(name: str, palette: str, paths: str, output_dir: str) -> str:
     """根据模板生成 SVG 图标文件"""
     palette_data = PALETTES.get(palette, PALETTES["welcome"])
-    
+
     svg_lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48">',
@@ -93,32 +92,32 @@ def generate_svg(name: str, palette: str, paths: str, output_dir: str) -> str:
         '  <!-- 图标内容 -->',
         '  <g transform="translate(8, 8)">',
     ]
-    
+
     # 添加路径数据
     for line in paths.split('\n'):
         if line.strip():
             svg_lines.append(f'    {line.strip()}')
-    
+
     svg_lines.extend([
         '  </g>',
         '</svg>',
     ])
-    
+
     # 写入文件
     os.makedirs(output_dir, exist_ok=True)
     filepath = os.path.join(output_dir, f"{name}.svg")
     with open(filepath, 'w', encoding='utf-8') as f:
         f.write('\n'.join(svg_lines))
-    
+
     return filepath
 
 
 def update_manifest(output_dir: str, name: str, palette: str):
     """更新 manifest.json"""
     manifest_path = os.path.join(output_dir, "manifest.json")
-    
+
     if os.path.exists(manifest_path):
-        with open(manifest_path, 'r', encoding='utf-8') as f:
+        with open(manifest_path, encoding='utf-8') as f:
             manifest = json.load(f)
     else:
         manifest = {
@@ -126,7 +125,7 @@ def update_manifest(output_dir: str, name: str, palette: str):
             "count": 0,
             "icons": []
         }
-    
+
     # 避免重复
     existing = {item['id'] for item in manifest['icons']}
     if name not in existing:
@@ -140,10 +139,10 @@ def update_manifest(output_dir: str, name: str, palette: str):
             "license": "YuchenOS Internal"
         })
         manifest['count'] = len(manifest['icons'])
-        
+
         with open(manifest_path, 'w', encoding='utf-8') as f:
             json.dump(manifest, f, indent=2, ensure_ascii=False)
-    
+
     return manifest_path
 
 
@@ -155,17 +154,17 @@ def main():
 示例:
   # 生成打印机图标
   python3 scripts/gen_icons.py --name printer --auto --output gui/icons/ui_style/
-  
+
   # 批量生成阶段图标
   python3 scripts/gen_icons.py --stage DISK --auto
-  
+
   # 列出可用配色
   python3 scripts/gen_icons.py --list-palettes
         """
     )
-    
+
     parser.add_argument("--name", required=True, help="图标名称")
-    parser.add_argument("--paths", default=None, 
+    parser.add_argument("--paths", default=None,
                         help="SVG path 数据（可直接提供或使用 --auto 自动获取）")
     parser.add_argument("--palette", default="welcome",
                         choices=list(PALETTES.keys()),
@@ -176,22 +175,22 @@ def main():
                         help="输出目录")
     parser.add_argument("--list-palettes", action="store_true",
                         help="列出所有可用配色方案")
-    
+
     args = parser.parse_args()
-    
+
     # 列出配色
     if args.list_palettes:
         print("可用配色方案:")
         for name, colors in PALETTES.items():
             print(f"  {name:15s} → {colors['c1']} → {colors['c2']}")
         return
-    
+
     # 获取路径数据
     if args.auto:
         print(f"🔍 正在从 Lucide 获取 '{args.name}' 路径数据...")
         paths = get_lucide_path(args.name) or get_material_path(args.name)
         if not paths:
-            print(f"❌ 未能自动获取图标路径，请手动提供 --paths", file=sys.stderr)
+            print("❌ 未能自动获取图标路径，请手动提供 --paths", file=sys.stderr)
             sys.exit(1)
         print(f"✓ 获取到 {len(paths.split(chr(10)))} 条路径")
     elif args.paths:
@@ -199,16 +198,16 @@ def main():
     else:
         print("❌ 必须提供 --paths 或 --auto", file=sys.stderr)
         sys.exit(1)
-    
+
     # 生成 SVG
     print(f"🎨 生成图标 '{args.name}' ({args.palette} 配色)...")
     filepath = generate_svg(args.name, args.palette, paths, args.output)
     print(f"✓ 已保存: {filepath}")
-    
+
     # 更新 manifest
     manifest_path = update_manifest(args.output, args.name, args.palette)
     print(f"✓ Manifest 已更新: {manifest_path}")
-    
+
     print(f"\n✅ 完成！图标可在 {filepath} 查看")
 
 

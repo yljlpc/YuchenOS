@@ -13,19 +13,19 @@ gui/dock.py — 任务栏 Dock（macOS 风格）
 """
 
 from __future__ import annotations
+
 import tkinter as tk
-from typing import Optional
 
 
 class Dock:
     """底部 Dock 栏 —— macOS 风格悬浮应用栏。"""
-    
+
     ICON_SIZE = 40
     SPACING = 8
-    
+
     def __init__(self, parent: tk.Frame):
         self.parent = parent
-        
+
         # Dock 容器（悬浮在底部中央）
         self.frame = tk.Frame(
             parent,
@@ -33,15 +33,15 @@ class Dock:
             bd=1,
             relief="solid"
         )
-        
+
         # 图标列表
         self._icons: list[tk.Button] = []
-    
+
     def add_icon(
         self,
         icon_text: str,
         tooltip: str = "",
-        command: Optional[tk.Callable] = None,
+        command: tk.Callable | None = None,
     ) -> tk.Button:
         """添加一个 Dock 图标按钮。"""
         btn = tk.Button(
@@ -55,14 +55,14 @@ class Dock:
             bg="transparent",
             activebackground="transparent"
         )
-        
+
         # 绑定 hover 事件
         btn.bind("<Enter>", lambda e, b=btn: self._on_hover(b))
         btn.bind("<Leave>", lambda e, b=btn: self._on_leave(b))
-        
+
         self._icons.append(btn)
         return btn
-    
+
     def pack(self, **kwargs):
         """布局 Dock 容器到底部中央。"""
         self.frame.pack(
@@ -71,18 +71,18 @@ class Dock:
             pady=10,
             before=self.parent.winfo_children()[-1] if self.parent.winfo_children() else None
         )
-    
+
     def grid(self, **kwargs):
         self.frame.grid(**kwargs)
-    
+
     def _on_hover(self, widget: tk.Button) -> None:
         """hover 时轻微放大效果。"""
         widget.config(scale=1.1)
-    
+
     def _on_leave(self, widget: tk.Button) -> None:
         """leave 时恢复。"""
         widget.config(scale=1.0)
-    
+
     def clear(self) -> None:
         """清空所有图标。"""
         for btn in self._icons:
@@ -93,13 +93,13 @@ class Dock:
 def create_dock_toolbar(parent: tk.Frame) -> tuple[tk.Frame, Dock]:
     """创建底部工具栏 + Dock，返回 (toolbar_frame, dock)。"""
     v = {}  # 主题色占位
-    
+
     # 工具栏容器
     toolbar = tk.Frame(parent, bg=v.get("bg", "#f7f8fb"), height=60)
     toolbar.pack(fill="x", side="bottom")
     toolbar.pack_propagate(False)
-    
+
     # Dock
     dock = Dock(toolbar)
-    
+
     return toolbar, dock

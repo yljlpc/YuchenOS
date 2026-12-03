@@ -40,8 +40,8 @@ from __future__ import annotations
 import json
 import re
 import sys
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Iterable, List, Optional, Tuple
 
 # ---------------------------------------------------------------------------
 # dmesg 关键字（来自文章第 2.5 / 5.6 节的观测点）
@@ -101,7 +101,7 @@ class Finding:
     title: str
     severity: str          # info | warn | critical
     advice: str
-    evidence: List[Tuple[int, str]] = field(default_factory=list)
+    evidence: list[tuple[int, str]] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
@@ -115,11 +115,11 @@ class Finding:
 class TimingReport:
     source: str = ""
     lines: int = 0
-    events: List[TimingEvent] = field(default_factory=list)
-    findings: List[Finding] = field(default_factory=list)
+    events: list[TimingEvent] = field(default_factory=list)
+    findings: list[Finding] = field(default_factory=list)
     current_clocksource: str = ""
-    clocksource_history: List[str] = field(default_factory=list)
-    unstable_sources: List[str] = field(default_factory=list)
+    clocksource_history: list[str] = field(default_factory=list)
+    unstable_sources: list[str] = field(default_factory=list)
     verdict: str = "UNKNOWN"
 
     @property
@@ -132,11 +132,11 @@ class TimingReport:
         }.get(self.verdict, self.verdict)
 
     @property
-    def critical_findings(self) -> List[Finding]:
+    def critical_findings(self) -> list[Finding]:
         return [f for f in self.findings if f.severity == "critical"]
 
     @property
-    def warn_findings(self) -> List[Finding]:
+    def warn_findings(self) -> list[Finding]:
         return [f for f in self.findings if f.severity == "warn"]
 
     def to_dict(self) -> dict:
@@ -152,8 +152,8 @@ class TimingReport:
         }
 
 
-def _extract_events(lines: List[str]) -> List[TimingEvent]:
-    evs: List[TimingEvent] = []
+def _extract_events(lines: list[str]) -> list[TimingEvent]:
+    evs: list[TimingEvent] = []
     for idx, raw in enumerate(lines, 1):
         clean = _strip_ansi(raw)
         m = _RE_SWITCH.search(clean)
@@ -299,12 +299,12 @@ def diagnose(text: str, source: str = "") -> TimingReport:
 
 
 def diagnose_file(path: str) -> TimingReport:
-    with open(path, "r", encoding="utf-8", errors="replace") as f:
+    with open(path, encoding="utf-8", errors="replace") as f:
         return diagnose(f.read(), source=path)
 
 
 def format_report(rep: TimingReport, max_evidence: int = 6) -> str:
-    L: List[str] = []
+    L: list[str] = []
     bar = "=" * 68
     L.append(bar)
     L.append("  Linux 时间子系统状态诊断")
@@ -361,7 +361,7 @@ def _shell_contract(rep: TimingReport) -> dict:
     }
 
 
-def main(argv: Optional[Iterable[str]] = None) -> int:
+def main(argv: Iterable[str] | None = None) -> int:
     import argparse
     import shlex
 

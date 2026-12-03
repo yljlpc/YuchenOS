@@ -20,10 +20,8 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import subprocess
-from dataclasses import dataclass, field, asdict
-from typing import Optional
+from dataclasses import asdict, dataclass, field
 
 
 # ---------------------------------------------------------------------------
@@ -71,7 +69,7 @@ class Disk:
 # ---------------------------------------------------------------------------
 # 探测实现
 # ---------------------------------------------------------------------------
-def _run(cmd: list[str], timeout: int = 20) -> Optional[str]:
+def _run(cmd: list[str], timeout: int = 20) -> str | None:
     """安全执行外部命令并返回 stdout；失败或超时返回 None。"""
     try:
         r = subprocess.run(

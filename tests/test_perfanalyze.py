@@ -5,11 +5,11 @@
 关键洞察：task-clock 与 cpu-clock 的范围不同 —— 单看 perf 数字会误判，
 必须结合 wall-clock 与任务状态。
 """
-import os
-import sys
 import json
-import tempfile
+import os
 import subprocess
+import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 

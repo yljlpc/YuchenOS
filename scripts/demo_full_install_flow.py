@@ -32,7 +32,6 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from typing import Optional
 
 # Ensure repo root is on path when run as script from any directory
 _REPO_ROOT = os.path.join(os.path.dirname(__file__), "..")
@@ -105,7 +104,7 @@ def build_plan(
     target_name: str,
     encrypted: bool = False,
     fs: str = "ext4",
-) -> Optional[install.InstallPlan]:
+) -> install.InstallPlan | None:
     """Step 3: Build a分区 plan, optionally with LUKS2 wrapping."""
     section("Step 3: Partition Plan Generation")
     if not disks:
@@ -123,7 +122,7 @@ def build_plan(
         step(2, "Synthetic disk created for demonstration")
 
     # Find a writable target (skip guarded disks)
-    target: Optional[hardware.Disk] = None
+    target: hardware.Disk | None = None
     for d in disks:
         if d.usable():
             target = d
@@ -222,7 +221,7 @@ def generate_summary(plan: install.InstallPlan, audit: security_audit.SecurityRe
     return summary_data
 
 
-def main(argv: Optional[list[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description="YuchenOS full install flow demo (network→partition→encrypt→audit)")
     ap.add_argument("--dry-run", action="store_true", default=True,
@@ -241,7 +240,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     print("╚══════════════════════════════════════════════════════════╝")
 
     # Step 1: Media detection
-    iso_path, media_src = detect_media()
+    _iso_path, _media_src = detect_media()
 
     # Step 2: Hardware scan
     disks = scan_hardware(dry_run=True)

@@ -4,11 +4,11 @@
 用合成 dmesg 驱动，覆盖文章《Linux 时间子系统深度解析》的五个误区。
 每个误区都有一条**反证断言**：证明诊断器不会犯同样的错。
 """
-import os
-import sys
 import json
-import tempfile
+import os
 import subprocess
+import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 

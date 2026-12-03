@@ -47,9 +47,7 @@ from __future__ import annotations
 import os
 import struct
 import sys
-from dataclasses import dataclass, field, asdict
-from typing import Optional, List
-
+from dataclasses import asdict, dataclass, field
 
 # ext4 superblock 常量（ext2_super_block on-disk 布局，x86 小端）
 #   offset 0 : s_inodes_count      (4B)
@@ -78,7 +76,7 @@ class Ext4Stats:
         return self.free_blocks
 
 
-def read_ext4_superblock(path: str) -> Optional[Ext4Stats]:
+def read_ext4_superblock(path: str) -> Ext4Stats | None:
     """零依赖读 ext4 superblock。文件太小 / 非 ext4 返回 None。"""
     try:
         if os.path.getsize(path) < _EXT4_SB_OFFSET + 1024:
@@ -131,7 +129,7 @@ class TruncationVerdict:
     used_upper_bound: int = 0
     is_ext4: bool = False
     is_nested_iso: bool = False
-    evidence: List[str] = field(default_factory=list)
+    evidence: list[str] = field(default_factory=list)
     note: str = ""
 
     @property
@@ -227,8 +225,8 @@ def check_truncation(
     rep.is_ext4 = False
     rep.verdict = "FATAL_TRUNCATION"
     rep.note = (
-        f"非 ext4（或读不出 superblock）且存在缺失，无法证明缺失在空闲区，"
-        f"保守判定致命截断"
+        "非 ext4（或读不出 superblock）且存在缺失，无法证明缺失在空闲区，"
+        "保守判定致命截断"
     )
     rep.evidence.append("  ✗ 无 ext4 空闲区证据，保守判致命")
     return rep
@@ -297,7 +295,7 @@ def format_report(rep: TruncationVerdict) -> str:
     return "\n".join(lines)
 
 
-def main(argv: Optional[List[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     import argparse
     ap = argparse.ArgumentParser(prog="python3 -m core.payloadcheck",
                                  description="ISO 载荷截断性质校验器（零依赖）")

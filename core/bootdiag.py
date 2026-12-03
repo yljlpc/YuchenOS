@@ -49,8 +49,8 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Iterable, List, Optional
 
 # ---------------------------------------------------------------------------
 # 内核时间戳：[    4.055797] → 4.055797
@@ -432,7 +432,7 @@ _CORE_ENTRY_FRAMES = (
 )
 
 
-def parse_warn_coordinate(line: str) -> Optional[dict]:
+def parse_warn_coordinate(line: str) -> dict | None:
     """从一条 WARN 行解出「第 24 章的告警坐标」。
 
     观察关系：触发条件 → WARN 坐标 → 模块/节偏移 → 匹配符号 → 源码行
@@ -462,7 +462,7 @@ def parse_warn_coordinate(line: str) -> Optional[dict]:
     return out
 
 
-def parse_call_trace(lines: List[str], start: int, max_frames: int = 8) -> List[tuple]:
+def parse_call_trace(lines: list[str], start: int, max_frames: int = 8) -> list[tuple]:
     """从 start 行之后提取 Call Trace 调用栈帧。
 
     内核在 WARN/Oops 之后打印：
@@ -476,7 +476,7 @@ def parse_call_trace(lines: List[str], start: int, max_frames: int = 8) -> List[
 
     注意：帧行带内核时间戳前缀，必须先剥掉 "[   12.345683] " 再匹配。
     """
-    frames: List[tuple] = []
+    frames: list[tuple] = []
     started = False
     for idx in range(start, min(start + 40, len(lines))):
         raw = lines[idx]
@@ -511,7 +511,7 @@ class StageHit:
     stage: Stage
     line_no: int        # 1-based 行号
     text: str           # 原始（清洗后）日志行
-    timestamp: Optional[float]   # 内核时间戳（秒）
+    timestamp: float | None   # 内核时间戳（秒）
 
     @property
     def ts_str(self) -> str:
@@ -526,7 +526,7 @@ class Diagnosis:
     title: str
     nature: str
     advice: str
-    evidence: List[tuple] = field(default_factory=list)   # [(行号, 原文)]
+    evidence: list[tuple] = field(default_factory=list)   # [(行号, 原文)]
     detail: str = ""                                          # 量化补充
 
     @property
@@ -546,30 +546,30 @@ class BootReport:
 
     log_path: str = ""
     total_lines: int = 0
-    hits: List[StageHit] = field(default_factory=list)
-    diagnoses: List[Diagnosis] = field(default_factory=list)
-    stage_stalls: List[tuple] = field(default_factory=list)   # [(stage, starting行号, 最后一条相关日志)]
-    last_timestamp: Optional[float] = None
+    hits: list[StageHit] = field(default_factory=list)
+    diagnoses: list[Diagnosis] = field(default_factory=list)
+    stage_stalls: list[tuple] = field(default_factory=list)   # [(stage, starting行号, 最后一条相关日志)]
+    last_timestamp: float | None = None
     reached_userspace: bool = False
     rules: tuple = ()          # 本次使用的阶段规则表（供 missing_stages 使用）
 
     # -- 便捷属性 ---------------------------------------------------------
     @property
-    def last_ok_stage(self) -> Optional[StageHit]:
+    def last_ok_stage(self) -> StageHit | None:
         """最后成功进入的阶段。"""
         return self.hits[-1] if self.hits else None
 
     @property
-    def missing_stages(self) -> List[Stage]:
+    def missing_stages(self) -> list[Stage]:
         got = {h.stage.name for h in self.hits}
         return [s for s in self.rules if s.name not in got]
 
     @property
-    def hard_failures(self) -> List[Diagnosis]:
+    def hard_failures(self) -> list[Diagnosis]:
         return [d for d in self.diagnoses if d.nature == "hard"]
 
     @property
-    def soft_failures(self) -> List[Diagnosis]:
+    def soft_failures(self) -> list[Diagnosis]:
         """软告警：没有中断启动，但内核明确报告了缺陷。
 
         第 24 章的核心价值就在这里 —— WARN_ON 告警不打则已中断，
@@ -579,9 +579,9 @@ class BootReport:
         return [d for d in self.diagnoses if d.nature == "soft"]
 
     @property
-    def warn_coordinates(self) -> List[dict]:
+    def warn_coordinates(self) -> list[dict]:
         """所有可解码的 WARN 坐标（供人工定位到源码行）。"""
-        out: List[dict] = []
+        out: list[dict] = []
         for d in self.soft_failures:
             for n, t in d.evidence:
                 c = parse_warn_coordinate(t)
@@ -593,7 +593,7 @@ class BootReport:
         return out
 
     @property
-    def starvation_failures(self) -> List[Diagnosis]:
+    def starvation_failures(self) -> list[Diagnosis]:
         """抢不到 CPU 类的失败。"""
         return [d for d in self.diagnoses if d.nature == "starvation"]
 
@@ -715,12 +715,12 @@ _STAGE_FAIL_RE = re.compile(r"stage:\s+(\d\d-[A-Za-z0-9_-]+)\s+FAILED")
 _SECTOR_RE = re.compile(r"sector=(\d+).*limit=(\d+)")
 
 
-def _parse_timestamp(line: str) -> Optional[float]:
+def _parse_timestamp(line: str) -> float | None:
     m = _TS_RE.match(line)
     return float(m.group(1)) if m else None
 
 
-def _find_stages(lines: List[str], rules: tuple) -> List[StageHit]:
+def _find_stages(lines: list[str], rules: tuple) -> list[StageHit]:
     """按阶段顺序扫描日志，记录每个阶段的代表命中行。
 
     精度要点
@@ -743,7 +743,7 @@ def _find_stages(lines: List[str], rules: tuple) -> List[StageHit]:
                         StageHit(st, idx, clean, ts))
                     break
 
-    hits: List[StageHit] = []
+    hits: list[StageHit] = []
     for st in rules:
         lst = cands.get(st.name)
         if not lst:
@@ -764,7 +764,7 @@ _STAGE_DONE_ALT = {
 }
 
 
-def _find_stage_stalls(lines: List[str]) -> List[tuple]:
+def _find_stage_stalls(lines: list[str]) -> list[tuple]:
     """找出「有 starting 但没有 ok/FAILED」的阶段 —— 卡在某个阶段等条件。
 
     返回 [(stage, starting行号, 卡住时最后一条带时间戳的日志)]
@@ -809,13 +809,13 @@ def _find_stage_stalls(lines: List[str]) -> List[tuple]:
     return sorted(stalls, key=lambda x: x[1])
 
 
-def _classify(lines: List[str]) -> List[Diagnosis]:
+def _classify(lines: list[str]) -> list[Diagnosis]:
     """按失败规则表分类。命中后收集该类别的全部证据行。"""
-    out: List[Diagnosis] = []
+    out: list[Diagnosis] = []
     for rule in FAILURE_RULES:
         pat = re.compile(rule.pattern)
         extra = re.compile(rule.require) if rule.require else None
-        evidence: List[tuple] = []
+        evidence: list[tuple] = []
         for idx, raw in enumerate(lines, 1):
             clean = _strip_ansi(raw)
             if pat.search(clean) and (extra is None or extra.search(clean)):
@@ -854,7 +854,7 @@ def _classify(lines: List[str]) -> List[Diagnosis]:
     return out
 
 
-def _quantify_warn(lines: List[str], evidence: List[tuple]) -> tuple:
+def _quantify_warn(lines: list[str], evidence: list[tuple]) -> tuple:
     """从 WARN 行解出告警坐标，并抓取紧随其后的 Call Trace 栈帧。
 
     内核打印格式：
@@ -881,7 +881,7 @@ def _quantify_warn(lines: List[str], evidence: List[tuple]) -> tuple:
 
         # Call Trace 栈：从告警行往后找（内核在告警与栈之间会插若干行）
         frames = parse_call_trace(lines, n - 1, max_frames=24)
-        extra: List[tuple] = []
+        extra: list[tuple] = []
         if frames:
             # 内核按「内层在前」打印栈，所以业务/驱动帧在**栈底**。
             # 反转成「外层在前」后，从最外层往里找第一个非内核入口帧
@@ -905,7 +905,7 @@ def _quantify_warn(lines: List[str], evidence: List[tuple]) -> tuple:
     return "", []
 
 
-def _find_call_entry(frames: List[tuple]) -> Optional[tuple]:
+def _find_call_entry(frames: list[tuple]) -> tuple | None:
     """从调用栈里定位「调用入口帧」。
 
     输入是内核原始顺序（**内层在前**）。返回栈底第一个既不是 WARN 样板帧、
@@ -934,7 +934,7 @@ def _is_core_entry_frame(sym: str) -> bool:
     return any(sym.startswith(p) for p in _CORE_ENTRY_FRAMES)
 
 
-def _quantify_overrun(lines: List[str], evidence: List[tuple]) -> tuple:
+def _quantify_overrun(lines: list[str], evidence: list[tuple]) -> tuple:
     """从 sector/limit 行算出超出的具体字节数。
 
     内核打印格式（两行）：
@@ -963,7 +963,7 @@ def _quantify_overrun(lines: List[str], evidence: List[tuple]) -> tuple:
     return "", []
 
 
-def diagnose(log_path: str, rules: tuple = None) -> BootReport:
+def diagnose(log_path: str, rules: tuple | None = None) -> BootReport:
     """分析串口日志，产出启动阶段诊断报告。
 
     参数
@@ -975,7 +975,7 @@ def diagnose(log_path: str, rules: tuple = None) -> BootReport:
     rep = BootReport(log_path=log_path, rules=rules)
 
     try:
-        with open(log_path, "r", encoding="utf-8", errors="replace") as f:
+        with open(log_path, encoding="utf-8", errors="replace") as f:
             raw_lines = f.read().splitlines()
     except OSError as e:
         rep.diagnoses.append(Diagnosis(
@@ -1024,7 +1024,7 @@ def diagnose(log_path: str, rules: tuple = None) -> BootReport:
 # ---------------------------------------------------------------------------
 def format_report(rep: BootReport, max_evidence: int = 6) -> str:
     """渲染成人类可读的报告。"""
-    L: List[str] = []
+    L: list[str] = []
     bar = "=" * 62
     L.append(bar)
     L.append(" 启动阶段诊断报告")
@@ -1126,10 +1126,9 @@ def to_json(rep: BootReport) -> str:
 # ---------------------------------------------------------------------------
 # CLI: python3 -m core.bootdiag <serial.log>
 # ---------------------------------------------------------------------------
-def main(argv: Optional[Iterable[str]] = None) -> int:
+def main(argv: Iterable[str] | None = None) -> int:
     import argparse
     import shlex
-    import sys
 
     ap = argparse.ArgumentParser(description="YuchenOS 启动阶段诊断器")
     ap.add_argument("log", help="串口日志路径")

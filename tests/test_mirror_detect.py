@@ -4,12 +4,12 @@ tests/test_mirror_detect.py — 介质来源识别单元测试
 ====================================================
 覆盖 detect_media_source / get_protocol / is_remote / is_local。
 """
-import sys
 import os
+import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from core.mirror_detect import MediaSource, detect_media_source, get_protocol, is_remote, is_local
+from core.mirror_detect import MediaSource, detect_media_source, get_protocol, is_local, is_remote
 
 
 def test_detect_local_existing():

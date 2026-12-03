@@ -14,14 +14,14 @@ from __future__ import annotations
 
 import sys
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import messagebox, ttk
 
 sys.path.insert(0, ".")
-from core import hardware, wizard, peripheral  # noqa: E402
-from gui.theme import get_theme, setup_root  # noqa: E402
-from gui.dnd import DNDIndicator, add_dnd_toolbar  # noqa: E402
-from gui.panel import ControlPanel, create_panel_button  # noqa: E402
-from gui.dock import Dock, create_dock_toolbar  # noqa: E402
+from core import hardware, peripheral, wizard
+from gui.dnd import add_dnd_toolbar
+from gui.dock import Dock
+from gui.panel import ControlPanel, create_panel_button
+from gui.theme import get_theme, setup_root
 
 
 class YuchenInstaller:
@@ -44,12 +44,12 @@ class YuchenInstaller:
         self.w = wizard.Wizard(allow_write=allow_write)
         self.allow_write = allow_write
         self.root = root
-        
+
         # Aura DE 融合主题（默认 aurora 布局 + blue 强调色）
         self._theme = get_theme(mode="light", accent="blue")
         self._style = ttk.Style()
         self._theme.apply_to_style(self._style)
-        
+
         self.root.title("YuchenOS 安装向导 — Aurora 融合主题")
         self.root.geometry("780x620")  # 增加高度以容纳 Dock
         setup_root(root, self._theme)
@@ -63,23 +63,23 @@ class YuchenInstaller:
         v = self._theme.values
         top = tk.Frame(self.root, padx=16, pady=12)
         top.pack(fill="x")
-        
+
         # 顶栏背景（模拟 Aurora 毛玻璃顶栏）
         top.configure(bg=v["topbar_bg"])
         top_frame = tk.Frame(top, bg=v["topbar_bg"])
         top_frame.pack(fill="x")
-        
+
         # 右上角：控制中心按钮
         self.panel_btn = create_panel_button(top_frame, self._open_panel)
         self.panel_btn.pack(side="right", padx=(8, 0))
-        
+
         self.progress = ttk.Progressbar(top_frame, orient="horizontal", mode="determinate")
         self.progress["maximum"] = len(wizard.STAGES) - 1
         self.progress.pack(fill="x", pady=(0, 8))
-        
+
         self.title_lbl = tk.Label(
-            top_frame, 
-            text="", 
+            top_frame,
+            text="",
             font=("Microsoft YaHei", 18, "bold"),
             bg=v["topbar_bg"],
             fg=v["fg"]
@@ -94,24 +94,24 @@ class YuchenInstaller:
         self.back_btn = ttk.Button(bot, text="← 上一步", command=self._back)
         self.back_btn.pack(side="left")
         self.next_btn = ttk.Button(
-            bot, 
-            text="下一步 →", 
+            bot,
+            text="下一步 →",
             command=self._next,
             style="Accent.TButton"
         )
         self.next_btn.pack(side="right")
         self.status_lbl = tk.Label(bot, text="", fg=v["fg_2"])
         self.status_lbl.pack(side="right", padx=12)
-        
+
         # 底部工具栏：DND 指示器 + Dock
         self.toolbar = tk.Frame(bot, bg=v["bg"], height=50)
         self.toolbar.pack(fill="x", side="bottom")
         self.toolbar.pack_propagate(False)
-        
+
         # DND 指示器（左下角）
         self.dnd = add_dnd_toolbar(self.toolbar)
         self.dnd.pack(side="left")
-        
+
         # Dock（底部中央悬浮）
         self.dock = Dock(bot)
         self.dock.add_icon("📁", tooltip="文件管理器")
@@ -119,7 +119,7 @@ class YuchenInstaller:
         self.dock.add_icon("⚙", tooltip="设置", command=self._open_settings)
         self.dock.add_icon("💻", tooltip="YuchenOS", command=None)
         self.dock.pack()
-        
+
         # 创建控制面板（初始隐藏）
         self.control_panel = ControlPanel(
             self.root,
@@ -152,8 +152,8 @@ class YuchenInstaller:
     def _page_welcome(self):
         v = self._theme.values
         tk.Label(
-            self.body, 
-            justify="left", 
+            self.body,
+            justify="left",
             wraplength=560,
             font=("Microsoft YaHei", 13),
             bg=v["surface_2"],
@@ -524,7 +524,7 @@ class YuchenInstaller:
                 box.insert("1.0", "\n".join(self.w.plan.log))
         if not ok:
             self.status_lbl.config(text="；".join(self.w.errors) or "安装失败", fg="#c0392b")
-        
+
         # 安装完成后重置 DND（如果开启过）
         if hasattr(self, 'dnd'):
             self.dnd.reset()
@@ -532,19 +532,19 @@ class YuchenInstaller:
     # ------------------------------------------------------------------
     # LingmoDE 风格功能方法
     # ------------------------------------------------------------------
-    
+
     def _open_panel(self) -> None:
         """打开控制中心抽屉。"""
         self.control_panel.show()
-    
+
     def _close_panel(self) -> None:
         """关闭控制面板。"""
         self.control_panel.hide()
-    
+
     def _open_terminal(self) -> None:
         """打开终端应用（占位，实际可集成 gnome-terminal/konsole）。"""
         messagebox.showinfo("提示", "终端应用暂未实现\n（LingmoDE 融合层预留接口）")
-    
+
     def _open_settings(self) -> None:
         """打开设置界面（占位）。"""
         messagebox.showinfo("提示", "设置应用暂未实现\n（LingmoDE 融合层预留接口）")

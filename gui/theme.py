@@ -14,9 +14,9 @@ gui/theme.py — Aurora DE 融合主题（纯 Tkinter，零浏览器依赖）
 """
 
 from __future__ import annotations
+
 import tkinter as tk
 from tkinter import ttk
-
 
 # ================================================================
 # 设计令牌定义（对照 tokens.css）
@@ -33,7 +33,7 @@ THEME_MODES = ["light", "dark"]
 
 class ColorScheme:
     """明亮/暗色主题配色表。对照 tokens.css --surface-* / --text-* / --border-*。"""
-    
+
     LIGHT = {
         # Surface layers
         "bg": "#f7f8fb",          # surface-solid
@@ -62,7 +62,7 @@ class ColorScheme:
         "accent_container": "hsla(210, 92%, 52%, 0.08)",
         "accent_soft": "hsla(210, 92%, 52%, 0.14)",
     }
-    
+
     DARK = {
         # Surface layers (抬升表面，降低对比)
         "bg": "#202634",          # surface-solid
@@ -154,37 +154,37 @@ ACCENT_TABLE: dict[str, dict] = {
 
 class Theme:
     """Aurora DE 融合主题管理器。
-    
+
     提供属性化的色彩访问，以及为 ttk 样式表生成配置的接口。
     不直接修改任何 widget——由调用方按需应用。
     """
-    
+
     def __init__(self, mode: str = "light", accent: str = "blue"):
         self.mode = mode
         self.accent = accent
         self._scheme: dict = {}
         self._accent_color: str = ""
         self._apply()
-    
+
     def set_mode(self, mode: str) -> None:
         if mode not in THEME_MODES:
             raise ValueError(f"mode must be one of {THEME_MODES}, got {mode!r}")
         self.mode = mode
         self._apply()
-    
+
     def set_accent(self, accent: str) -> None:
         if accent not in ACCENT_NAMES:
             raise ValueError(f"accent must be one of {ACCENT_NAMES}, got {accent!r}")
         self.accent = accent
         self._apply()
-    
+
     def _apply(self) -> None:
         base = ColorScheme.DARK if self.mode == "dark" else ColorScheme.LIGHT
         ac = ACCENT_TABLE[self.accent]
         color = _hsl_to_hex(ac["h"], ac["s"], ac["l"])
         hover_l = min(ac["l"] + 6, 90)
         press_l = max(ac["l"] - 7, 10)
-        
+
         self._scheme = {
             **base,
             "accent": color,
@@ -202,18 +202,18 @@ class Theme:
             "font_body": ("Inter", "Noto Sans CJK SC", "Microsoft YaHei", 13),
             "font_mono": ("Cascadia Code", "JetBrains Mono", "Consolas", 12),
         }
-    
+
     @property
     def values(self) -> dict:
         return dict(self._scheme)
-    
+
     def apply_to_style(self, style: ttk.Style) -> None:
         """将当前主题应用到指定的 ttk.Style 对象。"""
         scheme = self._scheme
-        
+
         # 基础样式
         style.configure("TFrame", background=scheme["bg"])
-        style.configure("TLabel", 
+        style.configure("TLabel",
                         foreground=scheme["fg"],
                         background=scheme["bg"],
                         font=scheme["font_body"])
@@ -224,7 +224,7 @@ class Theme:
                         background=scheme["surface_2"],
                         foreground=scheme["fg_2"],
                         font=(*scheme["font_body"][:2], "medium"))
-        
+
         # 按钮
         style.configure("Accent.TButton",
                         background=scheme["accent"],
@@ -233,14 +233,14 @@ class Theme:
         style.map("Accent.TButton",
                   background=[("active", scheme["accent_hover"]),
                              ("pressed", scheme["accent_press"])])
-        
+
         # Progressbar
         style.configure("TProgressbar",
                         troughcolor=scheme["surface_3"],
                         background=scheme["accent"],
                         borderwidth=0,
                         thickness=8)
-        
+
         # Treeview（外设体检表格）
         style.configure("Treeview",
                         background=scheme["surface_1"],
@@ -251,7 +251,7 @@ class Theme:
                         background=scheme["surface_2"],
                         foreground=scheme["fg_2"],
                         font=(*scheme["font_body"][:2], "medium"))
-        
+
         # Entry/Combobox
         style.configure("TEntry",
                         fieldbackground=scheme["surface_1"],
@@ -259,7 +259,7 @@ class Theme:
         style.configure("TCombobox",
                         fieldbackground=scheme["surface_1"],
                         foreground=scheme["fg"])
-        
+
         # Radiobutton/Checkbutton
         style.configure("TRadiobutton",
                         background=scheme["bg"],

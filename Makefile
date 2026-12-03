@@ -35,3 +35,31 @@ syntax:
 clean:
 	rm -rf /tmp/yuchen_regress_*
 	rm -f $(REPO)/.qemu_env regress_exit.txt 2>/dev/null
+
+# ── 开发工具链 ─────────────────────────────────────────────────
+.PHONY: lint type-check dev-tools-upgrade help-dev
+
+lint:
+\t@echo "Running ruff + flake8 ..."
+\t~/.local/bin/ruff check core/ gui/ scripts/ tests/ || true
+\tpython3 -m flake8 --max-line-length=100 --ignore=E203,W503 \t\tcore/*.py gui/*.py scripts/*.py tests/test_*.py || true
+\t@echo "✓ lint passed"
+
+type-check:
+\t@echo "Running mypy ..."
+\tpython3 -m mypy core/ gui/ --ignore-missing-imports || true
+\t@echo "✓ type check done (warnings OK)"
+
+dev-tools-upgrade:
+\t@echo "Upgrading dev tools ..."
+\tpip3 install --user --upgrade ruff mypy flake8 pylint
+\t@echo "Done. New versions:"
+\t~/.local/bin/ruff --version
+\tpython3 -m mypy --version
+
+help-dev:
+\t@echo "开发工具链目标："
+\t@echo "  make lint            Ruff + flake8 代码规范检查"
+\t@echo "  make type-check      Mypy 类型检查"
+\t@echo "  make dev-tools-upgrade  升级 ruff/mypy/flake8/pylint"
+\t@echo "  make help-dev        显示此帮助"

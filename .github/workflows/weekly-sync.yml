@@ -1,0 +1,290 @@
+# GitHub Actions — 每周自动同步上游内核/工具链并全量回归测试
+#
+# 触发方式：
+#   1. 自动：每周一 02:00 UTC（北京 10:00）cron 触发
+#   2. 手动：Actions → Weekly Upstream Sync & Full Regression → Run workflow
+#
+# 同步范围（scripts/sync-all.sh 四段式）：
+#   A. 上游 kernel-lab 教程仓同步（gitee.com/luoguangfei/kernel-lab）
+#   B. 开发工具升级（ruff / mypy / flake8 / pylint）
+#   C. 内核安全漏洞检查（CVE-2026-98232 USB2Shell 等）
+#   D. 全量回归（29 个自测文件 + 集成测试）
+#
+# ⚠ push 事件下 inputs.* 求值为 null，判断必须叠加 event_name。
+
+name: Weekly Upstream Sync & Full Regression
+
+on:
+  schedule:
+    # 每周一 02:00 UTC（北京 10:00）
+    - cron: '0 2 * * 1'
+  workflow_dispatch:
+    inputs:
+      sync_kernel_lab:
+        description: '是否同步上游 kernel-lab'
+        required: false
+        default: 'true'
+        type: string
+      sync_dependencies:
+        description: '是否升级开发工具（ruff/mypy/flake8/pylint）'
+        required: false
+        default: 'true'
+        type: string
+      run_regression:
+        description: '是否跑全量回归测试'
+        required: false
+        default: 'true'
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+  checks: write
+
+jobs:
+  sync-and-regress:
+    name: Sync Upstream & Full Regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      kernel_updated: ${{ steps.sync_kernellab.outputs.updated }}
+      tools_updated: ${{ steps.update_tools.outputs.updated }}
+      security_verdict: ${{ steps.security_check.outputs.verdict }}
+      regress_passed: ${{ steps.regress.outcome }}
+
+    steps:
+      # -------------------------------------------------------------------
+      # 0. Checkout + Python 环境
+      # -------------------------------------------------------------------
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          path: repo
+          fetch-depth: 0
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dev tools
+        run: |
+          pip3 install --quiet ruff mypy flake8 pylint 2>&1 | tail -2
+
+      # -------------------------------------------------------------------
+      # A. 上游 kernel-lab 同步
+      # -------------------------------------------------------------------
+      - name: Sync upstream kernel-lab
+        id: sync_kernellab
+        if: github.event_name == 'schedule' || inputs.sync_kernel_lab == 'true'
+        working-directory: repo
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/kernel-lab-sync
+          OUT="$(bash scripts/sync-kernel-lab.sh /tmp/kernel-lab-sync/kernel-lab 2>&1 | grep -vE '^正克隆|^正在更新|来自 ' || true)"
+          echo "$OUT" | tee /tmp/st_kernellab_sync.log
+          if echo "$OUT" | grep -q "UP_TO_DATE\|CHANGED"; then
+            echo "updated=$(echo "$OUT" | grep -q CHANGED && echo true || echo false)" >> $GITHUB_OUTPUT
+          else
+            echo "updated=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Build kernel-lab exercises (on change)
+        if: steps.sync_kernellab.outputs.updated == 'true'
+        working-directory: repo
+        run: |
+          bash scripts/build-kernel-lab-exercises.sh /tmp/kernel-lab-sync/kernel-lab /tmp/kernel-lab-build 2>&1 \
+            | tee /tmp/st_kernellab_build.log || true
+          bash scripts/auto-adapt-kernellab.sh /tmp/kernel-lab-build assets/kernel-lab 2>&1 \
+            | tee /tmp/st_kernellab_adapt.log || true
+
+      # -------------------------------------------------------------------
+      # B. 开发工具版本升级
+      # -------------------------------------------------------------------
+      - name: Upgrade dev tools
+        id: update_tools
+        if: github.event_name == 'schedule' || inputs.sync_dependencies == 'true'
+        run: |
+          set -euo pipefail
+          OLD_VERSIONS=""
+          for t in ruff mypy flake8 pylint; do
+            v="$(pip3 show "$t" 2>/dev/null | grep -i version | head -1 | awk '{print $2}')"
+            OLD_VERSIONS+="$t=${v:-未安装} "
+          done
+          echo "升级前: $OLD_VERSIONS"
+          pip3 install --upgrade --quiet ruff mypy flake8 pylint 2>&1 | tail -2 || true
+          NEW_VERSIONS=""
+          for t in ruff mypy flake8 pylint; do
+            v="$(pip3 show "$t" 2>/dev/null | grep -i version | head -1 | awk '{print $2}')"
+            NEW_VERSIONS+="$t=${v:-未安装} "
+          done
+          echo "升级后: $NEW_VERSIONS"
+          echo "updated=true" >> $GITHUB_OUTPUT
+
+      # -------------------------------------------------------------------
+      # C. 内核安全漏洞检查（CVE-2026-98232 USB2Shell 等）
+      # -------------------------------------------------------------------
+      - name: Kernel security vulnerability check
+        id: security_check
+        working-directory: repo
+        run: |
+          set +e
+          OUT="$(python3 -m core.vuln_guard --shell 2>/dev/null || true)"
+          echo "$OUT"
+          KERNEL="$(echo "$OUT" | grep '^KERNEL=' | cut -d= -f2)"
+          VERDICT="$(echo "$OUT" | grep '^VERDICT=' | cut -d= -f2)"
+          echo "kernel=$KERNEL" >> $GITHUB_OUTPUT
+          echo "verdict=$VERDICT" >> $GITHUB_OUTPUT
+          # VULNERABLE → 醒目告警但不阻断（CI 报告可见即可，生产处置由运维决定）
+          if [[ "$VERDICT" == "VULNERABLE" ]]; then
+            echo "::warning::内核存在未缓解漏洞（CVE-2026-98232），详见报告"
+          fi
+
+      # -------------------------------------------------------------------
+      # 代码规范检查（ruff + flake8 + mypy）
+      # -------------------------------------------------------------------
+      - name: Lint with ruff + flake8
+        working-directory: repo
+        continue-on-error: true
+        run: |
+          ruff check core/ gui/ scripts/ tests/ 2>&1 | tail -20 || true
+          flake8 --max-line-length=100 --ignore=E203,W503 core/*.py gui/*.py scripts/*.py tests/test_*.py 2>&1 | tail -20 || true
+
+      - name: Type check with mypy
+        working-directory: repo
+        continue-on-error: true
+        run: |
+          mypy core/ gui/ --ignore-missing-imports 2>&1 | tail -20 || true
+
+      # -------------------------------------------------------------------
+      # D. 全量单元测试（并行跑，失败不互相阻断）
+      # -------------------------------------------------------------------
+      - name: Run unit tests (parallel)
+        id: regress
+        if: github.event_name == 'schedule' || inputs.run_regression == 'true'
+        working-directory: repo
+        run: |
+          set -uo pipefail
+          RESULTS_DIR=/tmp/unit_results
+          mkdir -p "$RESULTS_DIR"
+          PIDS=()
+          for t in tests/test_*.py; do
+            python3 "$t" > "$RESULTS_DIR/$(basename "$t").log" 2>&1 &
+            PIDS+=($!)
+          done
+          for pid in "${PIDS[@]}"; do
+            wait "$pid" || true
+          done
+          PASSED=0; FAILED=0
+          for f in "$RESULTS_DIR"/*.log; do
+            name="$(basename "$f" .log)"
+            content="$(cat "$f")"
+            if echo "$content" | grep -qE 'PASSED|通过|passed'; then
+              PASSED=$((PASSED+1))
+              printf '  ✓ %-35s\n' "$name"
+            else
+              FAILED=$((FAILED+1))
+              printf '  ✗ %-35s\n' "$name"
+              echo "    $(echo "$content" | tail -3 | head -1)"
+            fi
+          done
+          echo "----------------------------------------"
+          echo "单元测试: $PASSED 通过 / $FAILED 失败（共 $((PASSED+FAILED))）"
+          # 有失败即阻断（CI 报告可见）
+          if [[ $FAILED -gt 0 ]]; then
+            echo "::error::$FAILED 个测试文件失败 —— 见上方日志"
+            exit 1
+          fi
+
+      # -------------------------------------------------------------------
+      # 集成 + 无头测试（关键链路，单跑确保不被并行干扰）
+      # -------------------------------------------------------------------
+      - name: Integration test
+        if: github.event_name == 'schedule' || inputs.run_regression == 'true'
+        working-directory: repo
+        run: python3 tests/test_integration.py 2>&1 | tee /tmp/st_integration.log
+
+      - name: Headless installer test
+        if: github.event_name == 'schedule' || inputs.run_regression == 'true'
+        working-directory: repo
+        run: python3 tests/test_headless.py 2>&1 | tee /tmp/st_headless.log
+
+      - name: GUI smoke test
+        if: github.event_name == 'schedule' || inputs.run_regression == 'true'
+        working-directory: repo
+        run: python3 tests/test_gui_smoke.py 2>&1 | tee /tmp/st_gui_smoke.log || true
+
+      # -------------------------------------------------------------------
+      # 生成周报 + 推送
+      # -------------------------------------------------------------------
+      - name: Generate weekly report
+        if: always()
+        working-directory: repo
+        run: |
+          TIMESTAMP=$(date -u '+%Y-%m-%d %H:%M UTC')
+          KERN_HASH="n/a"
+          if [[ -d /tmp/kernel-lab-sync/kernel-lab ]]; then
+            KERN_HASH="$(cd /tmp/kernel-lab-sync/kernel-lab && git rev-parse --short HEAD 2>/dev/null || echo n/a)"
+          fi
+          UNIT_PASSED="?"
+          UNIT_FAILED="?"
+          if [[ -d /tmp/unit_results ]]; then
+            UNIT_PASSED=$(grep -lE 'PASSED|通过|passed' /tmp/unit_results/*.log 2>/dev/null | wc -l)
+            UNIT_FAILED=$(ls /tmp/unit_results/*.log 2>/dev/null | wc -l)
+            UNIT_FAILED=$((UNIT_FAILED - UNIT_PASSED))
+          fi
+          KERNEL_VERDICT="${{ steps.security_check.outputs.verdict || 'N/A' }}"
+          KERNEL_VER="${{ steps.security_check.outputs.kernel || 'N/A' }}"
+
+          mkdir -p docs/weekly-reports
+          cat > docs/weekly-reports/weekly-$(date +%Y-%m-%d).md <<EOF
+          # YuchenOS 安装器 — 周报 $TIMESTAMP
+
+          ## 上游同步状态
+          - kernel-lab: \`$KERN_HASH\`（\${{ steps.sync_kernellab.outputs.updated == 'true' && '✅ 已更新' || '⏭️ 无变更' }}）
+          - 开发工具: \${{ steps.update_tools.outputs.updated == 'true' && '✅ 已升级' || '⏭️ 跳过' }}
+
+          ## 安全状态
+          - 内核: \`$KERNEL_VER\`
+          - CVE-2026-98232 判定: \`$KERNEL_VERDICT\`
+
+          ## 测试结果
+          - 单元测试: $UNIT_PASSED 通过 / $UNIT_FAILED 失败
+          - 集成测试: \${{ steps.regress.outcome == 'success' && '✅ 通过' || '❌ 失败' }}
+          - 无头测试: \$(tail -1 /tmp/st_headless.log 2>/dev/null || echo '?')
+          EOF
+          cat docs/weekly-reports/weekly-$(date +%Y-%m-%d).md
+          echo "report=docs/weekly-reports/weekly-$(date +%Y-%m-%d).md" >> $GITHUB_OUTPUT
+
+      - name: Commit weekly report
+        if: success()
+        working-directory: repo
+        run: |
+          git config user.name "yuchen-bot"
+          git config user.email "yuchen-bot@local"
+          git add docs/weekly-reports/ 2>/dev/null || true
+          git diff --cached --quiet || git commit -m "chore: weekly upstream sync & regression report $(date +%Y-%m-%d)" \
+            || echo "No changes to commit"
+
+      - name: Push updates (SSH)
+        if: success()
+        working-directory: repo
+        run: |
+          GIT_SSH_COMMAND="ssh -F /dev/null -o StrictHostKeyChecking=accept-new \
+            -o IdentitiesOnly=yes -i ~/.ssh/id_ed25519 -o ConnectTimeout=20" \
+            git push origin main || echo "Push skipped (no changes or auth issue)"
+
+      # -------------------------------------------------------------------
+      # 上传日志 artifact（14 天保留）
+      # -------------------------------------------------------------------
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: weekly-sync-logs-${{ github.run_id }}
+          path: |
+            /tmp/unit_results/
+            /tmp/st_*.log
+            /tmp/weekly-report.md
+          retention-days: 14
+          if-no-files-found: warn

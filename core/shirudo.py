@@ -51,9 +51,7 @@ CLI：
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field, asdict
-from typing import List, Optional
-
+from dataclasses import asdict, dataclass, field
 
 # ---------------------------------------------------------------------------
 # 四条硬依赖（评估文档第二节）+ 两条不可在介质上直接验证的项
@@ -89,7 +87,7 @@ class ProbeResult:
     bpffs_mountable: bool = False # 能读到 bpf 相关 sysfs / 挂载点
     bpffs_evidence: str = ""
     tool_shipped: bool = False    # shirudo 工具是否入 rootfs
-    tool_paths: List[str] = field(default_factory=list)
+    tool_paths: list[str] = field(default_factory=list)
     guard_hook: bool = False      # initrd guard 钩子脚本在位
     guard_evidence: str = ""
     # 两条不可在介质上直接验证的项：调用方可人工确认后置 True
@@ -105,11 +103,11 @@ class ProbeResult:
 class ShirudoReadiness:
     """就绪度判定结果。"""
     verdict: str = "UNKNOWN"       # NOT_SHIPPED / NO_TPM / NO_PATCHED_KERNEL / PARTIAL / READY
-    missing: List[str] = field(default_factory=list)   # 缺的硬依赖（机器可读 id）
-    needs_manual_confirm: List[str] = field(default_factory=list)  # 需人工确认项
-    evidence: List[str] = field(default_factory=list)   # 每条结论指回的依据
+    missing: list[str] = field(default_factory=list)   # 缺的硬依赖（机器可读 id）
+    needs_manual_confirm: list[str] = field(default_factory=list)  # 需人工确认项
+    evidence: list[str] = field(default_factory=list)   # 每条结论指回的依据
     note: str = ""
-    probe: Optional[ProbeResult] = None
+    probe: ProbeResult | None = None
 
     @property
     def is_hard_gap(self) -> bool:
@@ -215,11 +213,11 @@ def assess(p: ProbeResult) -> ShirudoReadiness:
 # ---------------------------------------------------------------------------
 # 真实探测（薄壳：读 sysfs / rootfs 文件，生产环境用。测试走 assess() 纯逻辑）
 # ---------------------------------------------------------------------------
-def _read_first(paths: List[str]) -> str:
+def _read_first(paths: list[str]) -> str:
     """按序读第一个存在的文件，返回内容；都没有返回 ''。"""
     for p in paths:
         try:
-            with open(p, "r") as fh:
+            with open(p) as fh:
                 return fh.read().strip()
         except OSError:
             continue
@@ -322,7 +320,7 @@ def shell_env(rep: ShirudoReadiness) -> str:
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
-def main(argv: Optional[List[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     import argparse
     ap = argparse.ArgumentParser(prog="python3 -m core.shirudo",
                                  description="Shirudo 就绪度检查器（零依赖）")

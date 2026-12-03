@@ -13,19 +13,36 @@ gui/components_qt.py — LingmoDE 风格组件（PySide6）
 """
 
 from __future__ import annotations
-import os
-from typing import Callable, Optional
+
+from typing import Callable
 
 from PySide6.QtCore import (
-    Qt, QRect, QPoint, Signal, QTimer, Property,
+    Property,
+    QRect,
+    QRectF,
+    Qt,
+    QTimer,
+    Signal,
 )
 from PySide6.QtGui import (
-    QColor, QPainter, QPen, QFont, QMouseEvent,
-    QResizeEvent, QHoverEvent, QLinearGradient,
+    QColor,
+    QFont,
+    QLinearGradient,
+    QMouseEvent,
+    QPainter,
+    QPalette,
 )
 from PySide6.QtWidgets import (
-    QApplication, QWidget, QVBoxLayout, QHBoxLayout,
-    QLabel, QPushButton, QFrame, QGraphicsDropShadowEffect,
+    QApplication,
+    QCheckBox,
+    QFrame,
+    QGraphicsDropShadowEffect,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
 )
 
 
@@ -195,7 +212,7 @@ class LingmoDock(QWidget):
         self,
         icon_text: str,
         tooltip: str = "",
-        callback: Optional[Callable] = None,
+        callback: Callable | None = None,
     ):
         """添加一个 Dock 图标按钮。"""
         idx = len(self._icons)

@@ -17,10 +17,8 @@ GUI 只是本状态机的"视图"；CLI 测试可直接驱动同一状态机。
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Optional
 
-from . import hardware, partitioning, install, peripheral
-
+from . import hardware, install, partitioning, peripheral
 
 STAGES = ["WELCOME", "LANGUAGE", "KEYMAP", "DISK", "MIRROR", "USER",
           "ADVANCED", "PERIPHERAL", "INSTALL", "DONE"]
@@ -46,8 +44,8 @@ class Wizard:
     home_pct: int = 70            # hbsplit 模式下根分区百分比
     # 运行时
     disks: list = field(default_factory=list)
-    plan: Optional[partitioning.PartitionPlan] = None
-    ip: Optional[install.InstallPlan] = None
+    plan: partitioning.PartitionPlan | None = None
+    ip: install.InstallPlan | None = None
     errors: list = field(default_factory=list)
     peripherals: list = field(default_factory=list)   # 外设体检结论
     _disks_loaded: bool = False

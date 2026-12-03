@@ -6,13 +6,14 @@ tests/test_hardware.py — 硬件探测层单元测试
 覆盖核心护栏逻辑：系统盘/介质盘/使用中盘的识别与拦截。
 所有测试在无真实磁盘环境下运行（合成数据）。
 """
-import sys
 import os
+import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from core.hardware import Disk, Partition, detect, format_size
 from unittest.mock import patch
+
+from core.hardware import Disk, Partition, detect, format_size
 
 
 def test_disk_usable():
@@ -97,8 +98,9 @@ def test_detect_with_synthetic_lsblk():
 
 def test_guardrail_vfsholders():
     """测试 VFS fd 持有检测逻辑（通过合成 proc 树）。"""
-    from core.hardware import _block_fd_holders
     import tempfile
+
+    from core.hardware import _block_fd_holders
 
     with tempfile.TemporaryDirectory() as tmpdir:
         # 构造一个假的 /proc 结构
@@ -120,8 +122,9 @@ def test_guardrail_vfsholders():
 
 def test_block_fd_holders_ignores_char_devices():
     """_block_fd_holders 应忽略字符设备和伪设备。"""
-    from core.hardware import _block_fd_holders
     import tempfile
+
+    from core.hardware import _block_fd_holders
 
     with tempfile.TemporaryDirectory() as tmpdir:
         pid_dir = os.path.join(tmpdir, "5678", "fd")

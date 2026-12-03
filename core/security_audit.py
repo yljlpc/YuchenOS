@@ -25,8 +25,6 @@ import stat
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Set
-
 
 # ---------------------------------------------------------------------------
 # Data models
@@ -48,7 +46,7 @@ class MountFinding:
     device: str
     mountpoint: str
     fstype: str
-    missing_opts: List[str]   # e.g. ["noexec", "nosuid"]
+    missing_opts: list[str]   # e.g. ["noexec", "nosuid"]
     severity: str = "high"
 
 
@@ -68,14 +66,14 @@ class IntegrityEntry:
 class SecurityReport:
     """Consolidated security audit report."""
     rootfs: str = "/"
-    suid_findings: List[SuidFinding] = field(default_factory=list)
-    mount_findings: List[MountFinding] = field(default_factory=list)
-    integrity_entries: List[IntegrityEntry] = field(default_factory=list)
+    suid_findings: list[SuidFinding] = field(default_factory=list)
+    mount_findings: list[MountFinding] = field(default_factory=list)
+    integrity_entries: list[IntegrityEntry] = field(default_factory=list)
     overall_severity: str = "clean"  # clean | low | medium | high
     ok: bool = True
 
     @property
-    def severities(self) -> List[str]:
+    def severities(self) -> list[str]:
         """Return sorted unique severity levels present in findings."""
         all_sev = [f.severity for f in self.suid_findings]
         all_sev += [f.severity for f in self.mount_findings]
@@ -85,7 +83,7 @@ class SecurityReport:
 # ---------------------------------------------------------------------------
 # Known-good SUID/SGID whitelist (common Linux systems)
 # ---------------------------------------------------------------------------
-SUID_WHITELIST: Set[str] = {
+SUID_WHITELIST: set[str] = {
     "/usr/bin/passwd",
     "/usr/bin/shadowpasswd",
     "/usr/bin/chfn",
@@ -107,7 +105,7 @@ SUID_WHITELIST: Set[str] = {
 }
 
 # Critical system files that should be root-owned and not world-writable
-CRITICAL_FILES: Dict[str, Dict[str, int]] = {
+CRITICAL_FILES: dict[str, dict[str, int]] = {
     "/etc/passwd": {"mode": 0o644},
     "/etc/shadow": {"mode": 0o640},
     "/etc/group": {"mode": 0o644},
@@ -121,7 +119,7 @@ CRITICAL_FILES: Dict[str, Dict[str, int]] = {
 # Public API
 # ---------------------------------------------------------------------------
 
-def scan_suid(rootfs: str = "/", whitelist: Optional[Set[str]] = None) -> List[SuidFinding]:
+def scan_suid(rootfs: str = "/", whitelist: set[str] | None = None) -> list[SuidFinding]:
     """Scan for SUID/SGID binaries under rootfs.
 
     Args:
@@ -131,7 +129,7 @@ def scan_suid(rootfs: str = "/", whitelist: Optional[Set[str]] = None) -> List[S
     Returns:
         List of SuidFinding; entries not on whitelist flagged as 'high'.
     """
-    results: List[SuidFinding] = []
+    results: list[SuidFinding] = []
     ws = whitelist if whitelist is not None else SUID_WHITELIST
 
     try:
@@ -175,8 +173,8 @@ def scan_suid(rootfs: str = "/", whitelist: Optional[Set[str]] = None) -> List[S
     return results
 
 
-def check_mount_perms(proc_mounts: Optional[str] = None,
-                      sys_mounts: Optional[str] = None) -> List[MountFinding]:
+def check_mount_perms(proc_mounts: str | None = None,
+                      sys_mounts: str | None = None) -> list[MountFinding]:
     """Check mount options for critical filesystems.
 
     Critical mounts should have noexec/nosuid/nodev to limit attack surface.
@@ -202,7 +200,7 @@ def check_mount_perms(proc_mounts: Optional[str] = None,
         return []
 
     critical_paths = {"/boot", "/boot/efi", "/tmp", "/var/tmp", "/home"}
-    findings: List[MountFinding] = []
+    findings: list[MountFinding] = []
 
     for line in source.splitlines():
         parts = line.split()
@@ -232,7 +230,7 @@ def check_mount_perms(proc_mounts: Optional[str] = None,
     return findings
 
 
-def file_integrity_baseline(rootfs: str = "/") -> List[IntegrityEntry]:
+def file_integrity_baseline(rootfs: str = "/") -> list[IntegrityEntry]:
     """Check permissions on critical rootfs files.
 
     Args:
@@ -241,7 +239,7 @@ def file_integrity_baseline(rootfs: str = "/") -> List[IntegrityEntry]:
     Returns:
         List of IntegrityEntry — one per checked critical file.
     """
-    results: List[IntegrityEntry] = []
+    results: list[IntegrityEntry] = []
     prefix = rootfs.rstrip("/")
 
     for relpath, expected in CRITICAL_FILES.items():
@@ -268,9 +266,9 @@ def file_integrity_baseline(rootfs: str = "/") -> List[IntegrityEntry]:
     return results
 
 
-def assess(suid_findings: Optional[List[SuidFinding]] = None,
-           mount_findings: Optional[List[MountFinding]] = None,
-           integrity_entries: Optional[List[IntegrityEntry]] = None,
+def assess(suid_findings: list[SuidFinding] | None = None,
+           mount_findings: list[MountFinding] | None = None,
+           integrity_entries: list[IntegrityEntry] | None = None,
            rootfs: str = "/") -> SecurityReport:
     """Assess overall security posture from individual check results.
 
@@ -290,10 +288,7 @@ def assess(suid_findings: Optional[List[SuidFinding]] = None,
     sev_rank = {"clean": 0, "low": 1, "medium": 2, "high": 3}
     worst = "clean"
     for f in sf + mf + ie:
-        if hasattr(f, "severity"):
-            s = f.severity
-        else:
-            s = "low" if not f.ok else "clean"
+        s = f.severity if hasattr(f, "severity") else "low" if not f.ok else "clean"
         if sev_rank.get(s, 0) > sev_rank.get(worst, 0):
             worst = s
 
@@ -358,7 +353,7 @@ def _shell_contract(rep: SecurityReport) -> None:
     print(f"FINDINGS_SEVERITIES={severities}")
 
 
-def main(argv: Optional[List[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     """CLI entry-point for security audit command."""
     ap = argparse.ArgumentParser(
         description="Security audit: SUID scanning, mount perms, file integrity")
@@ -374,9 +369,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = ap.parse_args(argv)
 
     whitelist = SUID_WHITELIST | set(args.whitelist) if args.whitelist else SUID_WHITELIST
-    suid_findings: List[SuidFinding] = []
-    mount_findings: List[MountFinding] = []
-    integrity_entries: List[IntegrityEntry] = []
+    suid_findings: list[SuidFinding] = []
+    mount_findings: list[MountFinding] = []
+    integrity_entries: list[IntegrityEntry] = []
 
     if not args.skip_suid:
         suid_findings = scan_suid(args.rootfs, whitelist)

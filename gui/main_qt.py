@@ -7,33 +7,46 @@ gui/main_qt.py — YuchenOS 图形安装向导（PySide6，Wayland 原生）
 图标风格参考 Lucide（线性）、elementary OS、Breeze 规范。
 """
 from __future__ import annotations
-import sys
+
 import os
+import sys
 
 _script_dir = os.path.dirname(os.path.abspath(__file__))
 _project_root = os.path.dirname(_script_dir)
 if _project_root not in sys.path:
     sys.path.insert(0, _project_root)
 
-from PySide6.QtCore import Qt, QSize, Signal, QTimer
-from PySide6.QtGui import QFont, QIcon, QPixmap
-from PySide6.QtWidgets import (
-    QApplication, QMainWindow, QVBoxLayout, QHBoxLayout,
-    QLabel, QPushButton, QFrame, QProgressBar,
-    QScrollArea, QGroupBox, QTextEdit,
-    QComboBox, QLineEdit, QCheckBox, QSpinBox,
-    QMessageBox, QWidget,
-)
-import base64
 
-from core import hardware, wizard, peripheral
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QFont, QIcon
+from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QFrame,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QMessageBox,
+    QProgressBar,
+    QPushButton,
+    QScrollArea,
+    QSpinBox,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
+)
+
+from core import hardware, peripheral, wizard
+from gui.icon_engine import IconEngine
 from gui.theme_qt import get_theme
-from gui.icon_engine import IconEngine, IconColor
 
 
 class YuchenInstallerQt(QMainWindow):
     """YuchenOS 安装向导 PyQt6 版本。"""
-    
+
     STAGE_TITLES = {
         "WELCOME": "欢迎", "LANGUAGE": "语言", "KEYMAP": "键盘布局",
         "DISK": "磁盘分区", "MIRROR": "软件源", "USER": "创建用户",
@@ -41,10 +54,10 @@ class YuchenInstallerQt(QMainWindow):
         "INSTALL": "确认并安装", "DONE": "安装完成",
     }
     STAGE_ICONS = {
-        "WELCOME": "welcome", "LANGUAGE": "globe", "KEYMAP": "keyboard",
-        "DISK": "disk", "MIRROR": "download", "USER": "user",
-        "ADVANCED": "settings", "PERIPHERAL": "usb",
-        "INSTALL": "install", "DONE": "check",
+        "WELCOME": "welcome", "LANGUAGE": "language", "KEYMAP": "keyboard",
+        "DISK": "disk", "MIRROR": "mirror", "USER": "user",
+        "ADVANCED": "advanced", "PERIPHERAL": "peripheral",
+        "INSTALL": "install", "DONE": "done",
     }
 
     def __init__(self, allow_write: bool = False):
@@ -52,18 +65,20 @@ class YuchenInstallerQt(QMainWindow):
         self.allow_write = allow_write
         self._theme = get_theme(mode="light", accent="blue")
         self._icon_engine = IconEngine()
+        # 业务逻辑：实例化 Wizard，与 GUI 解耦
+        self.w = wizard.Wizard(allow_write=allow_write)
         self._build_ui()
         self._refresh()
         self._render()
 
-    def _make_icon(self, name: str, color: str = None, size: int = 20) -> QIcon:
+    def _make_icon(self, name: str, color: str | None = None, size: int = 20) -> QIcon:
         """从图标引擎获取 MIUI 风格图标
-        
+
         Args:
             name: 图标名称（对应 ui_style/*.svg）
             color: 颜色覆盖（MIUI 图标自带渐变，默认不使用）
             size: 目标尺寸
-        
+
         Returns:
             QIcon 对象
         """
@@ -77,39 +92,38 @@ class YuchenInstallerQt(QMainWindow):
         if icon_name:
             icon = self._make_icon(icon_name, size=20)
             if not icon.isNull():
-                self.title_lbl.setIcon(icon)
-                self.title_lbl.setIconSize(QSize(20, 20))
+                self.title_lbl.setPixmap(icon.pixmap(20, 20))
         self.title_lbl.setText(f"YuchenOS 安装向导 — {title}")
 
     def _build_ui(self):
         """构建主界面框架。"""
         self.setWindowTitle("YuchenOS 安装向导 — Qt 版")
         self.setMinimumSize(800, 600)
-        
+
         central = QWidget()
         self.setCentralWidget(central)
         layout = QVBoxLayout(central)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-        
+
         v = self._theme.values
-        
+
         # 顶部工具栏
         toolbar = QFrame()
         toolbar.setStyleSheet(f"background-color: {v['topbar_bg']}; padding: 8px 16px;")
         tb_layout = QHBoxLayout(toolbar)
         tb_layout.setContentsMargins(16, 8, 16, 8)
-        
+
         logo_lbl = QLabel("💿 ")
         logo_lbl.setFont(QFont("Segoe UI Emoji", 18))
         tb_layout.addWidget(logo_lbl)
-        
+
         self.title_lbl = QLabel("YuchenOS 安装向导")
         self.title_lbl.setObjectName("titleLbl")
         self.title_lbl.setFont(QFont("Microsoft YaHei", 14, QFont.Bold))
         tb_layout.addWidget(self.title_lbl)
         tb_layout.addStretch()
-        
+
         btn_close = QPushButton("✕")
         btn_close.setStyleSheet("""
             QPushButton { background: transparent; border: none; color: #5f6368; font-size: 14px; }
@@ -118,7 +132,7 @@ class YuchenInstallerQt(QMainWindow):
         btn_close.clicked.connect(self.close)
         tb_layout.addWidget(btn_close)
         layout.addWidget(toolbar)
-        
+
         # 进度条
         progress_frame = QFrame()
         progress_frame.setMaximumHeight(4)
@@ -131,7 +145,7 @@ class YuchenInstallerQt(QMainWindow):
         """)
         p_layout.addWidget(self.progress)
         layout.addWidget(progress_frame)
-        
+
         # 主内容区
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -142,19 +156,19 @@ class YuchenInstallerQt(QMainWindow):
         self.body_layout.setContentsMargins(24, 24, 24, 24)
         self.scroll.setWidget(self.body_container)
         layout.addWidget(self.scroll)
-        
+
         # 底部按钮
         bot = QFrame()
         bot.setStyleSheet(f"background-color: {v['bg']}; padding: 16px 24px; border-top: 1px solid {v['border']}")
         bot_layout = QHBoxLayout(bot)
-        
+
         self.back_btn = QPushButton("← 上一步")
-        back_icon = self._make_icon("arrow-left", color=v['fg_secondary'], size=18)
+        back_icon = self._make_icon("arrow-left", color=v['fg_2'], size=18)
         if not back_icon.isNull():
             self.back_btn.setIcon(back_icon)
             self.back_btn.setIconSize(QSize(18, 18))
         self.back_btn.clicked.connect(self._back)
-        
+
         self.next_btn = QPushButton("下一步 →")
         next_icon = self._make_icon("arrow-right", color="#2e5cf6", size=18)
         if not next_icon.isNull():
@@ -162,10 +176,10 @@ class YuchenInstallerQt(QMainWindow):
             self.next_btn.setIconSize(QSize(18, 18))
         self.next_btn.setObjectName("accentBtn")
         self.next_btn.clicked.connect(self._next)
-        
+
         self.status_lbl = QLabel("")
-        self.status_lbl.setStyleSheet(f"color: {v['fg_secondary']};")
-        
+        self.status_lbl.setStyleSheet(f"color: {v['fg_2']};")
+
         bot_layout.addWidget(self.back_btn)
         bot_layout.addStretch()
         bot_layout.addWidget(self.status_lbl)
@@ -346,3 +360,151 @@ class YuchenInstallerQt(QMainWindow):
             lbl.setStyleSheet("color: #e5544b;")
             lay.addWidget(lbl)
         self.body_layout.addWidget(grp)
+
+    # ------------------------------------------------------------------
+    # 导航与状态同步（对应 Tkinter 版 _refresh / _render / _next / _back）
+    # ------------------------------------------------------------------
+    def _refresh(self) -> None:
+        """从 Wizard 同步硬件/外设数据到当前会话。"""
+        self.w._refresh()
+        self.status_lbl.setText("")
+
+    def _render(self) -> None:
+        """清空内容区并重绘当前阶段页面 + 更新按钮状态。"""
+        # 清空 body_layout 中的 widget（保留 layout 本身）
+        while self.body_layout.count():
+            item = self.body_layout.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+
+        st = self.w.stage
+        idx = self.w.stage_index()
+        # 进度条：WELCOME=0 → DONE=9，映射为 0..100
+        self.progress.setValue(int(idx / (len(wizard.STAGES) - 1) * 100))
+        # 标题栏图标+名称
+        self._update_stage_title()
+        # 动态生成当前页
+        page_method = getattr(self, f"_page_{st.lower()}", None)
+        if page_method:
+            page_method()
+        else:
+            QLabel(f"⚠ 未实现页面: {st}")
+        # 底部按钮状态
+        self.back_btn.setEnabled(idx > 0)
+        if st == "INSTALL":
+            self.next_btn.setText("开始安装")
+            self.next_btn.setObjectName("accentBtn")
+        elif st == "DONE":
+            self.next_btn.setText("完成")
+            self.next_btn.setEnabled(False)
+        else:
+            self.next_btn.setText("下一步 →")
+            self.next_btn.setObjectName("accentBtn")
+        self.status_lbl.setText("")
+
+    def _collect_form(self) -> None:
+        """将 UI 控件的值写回 wizard 实例。"""
+        w = self.w
+        # LANGUAGE 页
+        if hasattr(self, 'lang_v'):
+            w.lang = self.lang_v.currentText()
+        # KEYMAP 页
+        if hasattr(self, 'km_v'):
+            w.keymap = self.km_v.currentText()
+        # DISK 页
+        if hasattr(self, '_disk_vars'):
+            selected = next((name for name, cb in self._disk_vars.items()
+                             if getattr(cb, 'isChecked', lambda: False)()), "")
+            w.target_disk = selected
+            w.disks = self.w.disks  # 刷新列表
+        # MIRROR 页
+        if hasattr(self, 'mir_v'):
+            w.source_rootfs = self.mir_v.text()
+        # USER 页
+        if hasattr(self, 'user_v'):
+            w.first_user = self.user_v.text() or "yuchen"
+        if hasattr(self, 'efi_v'):
+            w.use_efi = self.efi_v.isChecked()
+        # ADVANCED 页
+        if hasattr(self, 'fs_v'):
+            w.root_fs = self.fs_v.currentText()
+        if hasattr(self, 'swap_v'):
+            w.swap_size = self.swap_v.currentText()
+        if hasattr(self, 'home_v'):
+            w.home_pct = self.home_v.value()
+        # 布局
+        if hasattr(self, 'layout_v'):
+            w.disk_layout = self.layout_v.currentText()
+
+    def _next(self) -> None:
+        self._collect_form()
+        if self.w.stage == "INSTALL":
+            self._start_install()
+            return
+        if self.w.validate():
+            self.w.next()
+            self._render()
+        else:
+            self.status_lbl.setText("；".join(self.w.errors))
+            self.status_lbl.setStyleSheet("color: #e5544b;")
+
+    def _back(self) -> None:
+        self._collect_form()
+        self.w.back()
+        self._render()
+
+    def _start_install(self) -> None:
+        """执行安装（dry-run 或真写取决于 allow_write）。"""
+        if not self.w.target_disk:
+            QMessageBox.warning(self, "提示", "请先在磁盘页选择目标盘")
+            return
+        if self.allow_write:
+            ok, _msg = QMessageBox.question(
+                self, "确认写盘",
+                f"将以【真实写盘】模式执行！\n目标盘 {self.w.target_disk} 上的数据将被清除。\n确认继续？",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            )
+            if ok != QMessageBox.Yes:
+                return
+        self.next_btn.setEnabled(False)
+        self.back_btn.setEnabled(False)
+        self.status_lbl.setText("安装中，请稍候...")
+        # 异步执行（防止阻塞事件循环）
+        from PySide6.QtCore import QThread, Signal
+        class InstallThread(QThread):
+            finished = Signal(bool, str)
+            def __init__(self, wizard_inst):
+                super().__init__()
+                self._w = wizard_inst
+            def run(self):
+                ok = self._w.install()
+                self.finished.emit(ok, self._w.stage)
+        th = InstallThread(self.w)
+        th.finished.connect(self._on_install_finished)
+        th.start()
+
+    def _on_install_finished(self, ok: bool, final_stage: str) -> None:
+        self.next_btn.setEnabled(True)
+        if ok:
+            self.status_lbl.setText("✅ 安装计划已生成（dry-run 模式）")
+            self.status_lbl.setStyleSheet("color: #2eb872;")
+            self.w.stage = "DONE"
+            self._render()
+        else:
+            self.status_lbl.setText("❌ 安装失败：" + "；".join(self.w.errors))
+            self.status_lbl.setStyleSheet("color: #e5544b;")
+
+    # ------------------------------------------------------------------
+    # CLI 入口
+    # ------------------------------------------------------------------
+def main(argv=None):
+    app = QApplication.instance() or QApplication(argv or sys.argv)
+    # 设置 Wayland/X11 兼容
+    os.environ.setdefault("QT_QPA_PLATFORM", "wayland;xcb")
+    win = YuchenInstallerQt(allow_write=False)
+    win.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

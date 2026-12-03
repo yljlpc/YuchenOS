@@ -6,13 +6,13 @@ tests/test_wizard.py — 安装向导状态机单元测试
 覆盖导航、校验逻辑、install() dry-run 流程。
 不涉及 GUI 渲染，纯逻辑测试。
 """
-import sys
 import os
-from unittest.mock import patch, MagicMock
+import sys
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from core.wizard import Wizard, STAGES
+from core.wizard import STAGES, Wizard
 
 
 def test_initial_stage():
@@ -169,7 +169,7 @@ def test_stages_constant():
     assert len(STAGES) == 10, f"应有 10 个阶段，实际 {len(STAGES)}"
     expected = ["WELCOME", "LANGUAGE", "KEYMAP", "DISK", "MIRROR", "USER",
                 "ADVANCED", "PERIPHERAL", "INSTALL", "DONE"]
-    assert STAGES == expected, f"阶段列表不匹配: {STAGES}"
+    assert expected == STAGES, f"阶段列表不匹配: {STAGES}"
     print("✓ test_stages_constant passed")
 
 

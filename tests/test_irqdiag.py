@@ -16,7 +16,6 @@ tests/test_irqdiag.py — 中断系统诊断器自测
 
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 import sys
@@ -24,7 +23,6 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from core import irqdiag
-
 
 # ---------------------------------------------------------------------------
 # 合成 /proc/interrupts 文本（典型 2-CPU 系统）
@@ -157,7 +155,7 @@ def test_degraded_on_saturation():
     assert rep.verdict == "DEGRADED", f"饱和时应判 DEGRADED，实际 {rep.verdict}"
     assert any("饱和" in e or "风暴" in e for e in rep.evidence), \
         f"evidence 应含饱和/风暴说明，实际 {rep.evidence}"
-    print(f"  ✓ test_degraded_on_saturation passed")
+    print("  ✓ test_degraded_on_saturation passed")
 
 
 # ---------------------------------------------------------------------------
@@ -208,7 +206,7 @@ def test_broken_missing_path():
     rep = irqdiag.diagnose(path="/nonexistent/path/that/does/not/exist")
     assert rep.verdict == "BROKEN", f"路径不存在应判 BROKEN，实际 {rep.verdict}"
     assert any("无法读取" in e for e in rep.evidence), "evidence 应含无法读取说明"
-    print(f"  ✓ test_broken_missing_path passed")
+    print("  ✓ test_broken_missing_path passed")
 
 
 # ---------------------------------------------------------------------------

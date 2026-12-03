@@ -5,9 +5,9 @@ tests/test_integration.py — 全功能集成测试（完整版）
 覆盖：核心业务逻辑 / GUI组件 / 安全审计 / 硬件探测 / 分区计划 /
       向导状态机 / 安装流程 / 外设数据库 / 介质识别 / 图标系统。
 """
-import sys
-import os
 import json
+import os
+import sys
 
 _project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, _project_root)
@@ -16,9 +16,7 @@ sys.path.insert(0, _project_root)
 def test_core_modules():
     """测试核心模块导入和基本功能"""
     print("\n=== Core Modules ===")
-    from core import hardware, wizard, peripheral, partitioning, install
-    from core import security_audit, modaliascheck, bootdiag
-    from core import mirror_detect, peripheral_db, network
+    from core import hardware, mirror_detect, network, partitioning, peripheral_db, wizard
 
     # Wizard 状态机
     w = wizard.Wizard()
@@ -90,7 +88,7 @@ def test_gui_components():
 def test_security_audit():
     """测试安全审计模块"""
     print("\n=== Security Audit ===")
-    from core.security_audit import scan_suid, assess
+    from core.security_audit import assess, scan_suid
 
     suid_bins = scan_suid("/usr") if os.path.exists("/usr") else []
     report = assess(rootfs="/" if os.path.exists("/") else "/")
@@ -103,7 +101,7 @@ def test_security_audit():
 def test_hardware_detection():
     """测试硬件探测和护栏逻辑"""
     print("\n=== Hardware Detection ===")
-    from core.hardware import Disk, Partition, detect, format_size
+    from core.hardware import Disk, format_size
 
     # 格式化工具
     assert format_size(0) == "未知"
@@ -186,8 +184,9 @@ def test_wizard_state_machine():
 def test_install_flow():
     """测试安装流程生成"""
     print("\n=== Install Flow ===")
-    from core.install import build_plan, execute, report, InstallPlan
     import tempfile
+
+    from core.install import InstallPlan, build_plan, execute, report
 
     src = tempfile.mkdtemp(prefix="yuchenos-test-rootfs-")
     os.makedirs(f"{src}/bin", exist_ok=True)
@@ -249,7 +248,7 @@ def test_peripheral_database():
 def test_mirror_detection():
     """测试介质来源自动识别"""
     print("\n=== Mirror Detection ===")
-    from core.mirror_detect import MediaSource, detect_media_source, is_remote, is_local, get_protocol
+    from core.mirror_detect import MediaSource, detect_media_source, get_protocol, is_remote
 
     assert detect_media_source("/etc/passwd") == MediaSource.LOCAL_FILE
     assert detect_media_source("http://example.com/x.iso") == MediaSource.REMOTE_HTTP
@@ -279,14 +278,14 @@ def test_icon_system_files():
     for svg in required_svgs:
         path = os.path.join(icon_dir, svg)
         assert os.path.exists(path), f"Missing icon: {svg}"
-        with open(path, 'r', encoding='utf-8') as f:
+        with open(path, encoding='utf-8') as f:
             content = f.read()
             assert '<svg' in content
             assert 'linearGradient' in content
 
     manifest_path = os.path.join(icon_dir, "manifest.json")
     assert os.path.exists(manifest_path)
-    with open(manifest_path, 'r', encoding='utf-8') as f:
+    with open(manifest_path, encoding='utf-8') as f:
         manifest = json.load(f)
         assert "icons" in manifest
 

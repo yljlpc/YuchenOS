@@ -25,7 +25,6 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from core import qemugdb
 
-
 # ---------------------------------------------------------------------------
 # 合成 gdb 输出
 # ---------------------------------------------------------------------------
@@ -167,7 +166,7 @@ def test_cli_classify():
         import json
         obj = json.loads(rj.stdout)
         assert obj["verdict"] == "CAPTURED"
-        print(f"  ✓ test_cli_classify passed")
+        print("  ✓ test_cli_classify passed")
     finally:
         os.unlink(path)
 

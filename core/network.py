@@ -17,10 +17,10 @@ from __future__ import annotations
 import hashlib
 import os
 import sys
-from dataclasses import dataclass, field
-from typing import Callable, Optional
-from urllib.request import urlopen, Request
-from urllib.error import URLError, HTTPError
+from dataclasses import dataclass
+from typing import Callable
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
 
 # ---------------------------------------------------------------------------
@@ -42,7 +42,7 @@ class DownloadConfig:
     dest: str
     timeout_sec: int = 300
     chunk_size: int = 8 * 1024 * 1024  # 8 MB
-    verify_sha256: Optional[str] = None
+    verify_sha256: str | None = None
     resume_supported: bool = True
 
 
@@ -59,9 +59,9 @@ class DownloadResult:
     """
     path: str
     size: int = -1
-    sha256: Optional[str] = None
+    sha256: str | None = None
     resumed: bool = False
-    error: Optional[str] = None
+    error: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -109,7 +109,7 @@ def _compute_sha256(path: str) -> str:
 # ---------------------------------------------------------------------------
 # 主下载逻辑
 # ---------------------------------------------------------------------------
-def download(cfg: DownloadConfig, progress: Optional[ProgressCallback] = None) -> DownloadResult:
+def download(cfg: DownloadConfig, progress: ProgressCallback | None = None) -> DownloadResult:
     """下载远程介质到本地。
 
     支持断点续传和 SHA256 校验。进度回调签名：

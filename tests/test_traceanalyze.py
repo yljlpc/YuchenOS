@@ -14,7 +14,7 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from core.traceanalyze import analyze, format_report, to_json  # noqa: E402
+from core.traceanalyze import analyze, format_report, to_json
 
 PASS = 0
 FAIL = 0
@@ -213,6 +213,7 @@ check("正常时序无问题标记", len(rep.problems) == 0, f"实际 {rep.probl
 print("\n[10] CLI --shell 契约")
 # ---------------------------------------------------------------------------
 import core.traceanalyze as ta
+
 with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as f:
     f.write("\n".join([
         wk(1, 1.000000, "worker", 100),

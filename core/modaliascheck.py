@@ -38,8 +38,8 @@ import argparse
 import fnmatch
 import os
 import sys
-from dataclasses import dataclass, field, asdict
-from typing import Callable, List, Optional
+from dataclasses import asdict, dataclass, field
+from typing import Callable
 
 
 # ---------------------------------------------------------------------------
@@ -60,12 +60,12 @@ class AliasMatch:
 class LinkReport:
     """驱动自动加载链路的整段判定结果。"""
     modalias: str = ""
-    matches: List[AliasMatch] = field(default_factory=list)   # alias 通配命中
-    available_modules: List[str] = field(default_factory=list)  # 确实存在的 .ko
-    builtin_modules: List[str] = field(default_factory=list)   # built-in（走 builtin alias）
-    blacklisted: List[str] = field(default_factory=list)      # 被 modprobe.d 拉黑
+    matches: list[AliasMatch] = field(default_factory=list)   # alias 通配命中
+    available_modules: list[str] = field(default_factory=list)  # 确实存在的 .ko
+    builtin_modules: list[str] = field(default_factory=list)   # built-in（走 builtin alias）
+    blacklisted: list[str] = field(default_factory=list)      # 被 modprobe.d 拉黑
     verdict: str = "UNKNOWN"   # OK / BUILTIN_OK / MODULE_MISSING / BLACKLISTED / NO_ALIAS_MATCH / UDEV_GAP
-    findings: List[dict] = field(default_factory=list)
+    findings: list[dict] = field(default_factory=list)
     ok: bool = False
 
     def to_dict(self) -> dict:
@@ -75,16 +75,16 @@ class LinkReport:
 # ---------------------------------------------------------------------------
 # 文本解析（零依赖：只读 modules.alias / modules.dep / modprobe.d）
 # ---------------------------------------------------------------------------
-def parse_modules_alias(path: str) -> List[AliasMatch]:
+def parse_modules_alias(path: str) -> list[AliasMatch]:
     """解析 modules.alias（文本）：每行 `alias <pattern> <module> [<extra>]`。
 
     文章事实：alias 数据库是 depmod 汇总的，pattern 可带 `*` 通配。
     """
-    out: List[AliasMatch] = []
+    out: list[AliasMatch] = []
     if not os.path.isfile(path):
         return out
     try:
-        with open(path, "r", errors="replace") as fh:
+        with open(path, errors="replace") as fh:
             for line in fh:
                 line = line.strip()
                 if not line or line.startswith("#"):
@@ -114,13 +114,13 @@ def _find_module_file(moddir: str, module: str, is_builtin: bool) -> str:
     return ""
 
 
-def parse_blacklists(moddir: str) -> List[str]:
+def parse_blacklists(moddir: str) -> list[str]:
     """收集 modprobe.d 里 blacklist 的模块名。
 
     文章事实：blacklist 只拦 alias 触发的自动加载；要彻底禁用得
     `install <mod> /bin/false`。这里只认 blacklist（与自动加载链路相关的那部分）。
     """
-    out: List[str] = []
+    out: list[str] = []
     if not moddir:
         return out
     candidates = [
@@ -137,7 +137,7 @@ def parse_blacklists(moddir: str) -> List[str]:
             for fn in os.listdir(d):
                 if not fn.endswith(".conf"):
                     continue
-                with open(os.path.join(d, fn), "r", errors="replace") as fh:
+                with open(os.path.join(d, fn), errors="replace") as fh:
                     for line in fh:
                         line = line.strip()
                         if line.startswith("blacklist"):
@@ -163,7 +163,7 @@ def parse_udev_kmod_rule(rules_dir: str = "/usr/lib/udev/rules.d") -> bool:
         for fn in os.listdir(rules_dir):
             if not fn.endswith(".rules"):
                 continue
-            with open(os.path.join(rules_dir, fn), "r", errors="replace") as fh:
+            with open(os.path.join(rules_dir, fn), errors="replace") as fh:
                 for line in fh:
                     if marker in line:
                         return True
@@ -181,7 +181,7 @@ def _finding(rep: LinkReport, kind: str, summary: str, detail: str = "",
                          "detail": detail, "severity": severity})
 
 
-def match_modalias(modalias: str, alias_db: List[AliasMatch]) -> List[AliasMatch]:
+def match_modalias(modalias: str, alias_db: list[AliasMatch]) -> list[AliasMatch]:
     """用设备的 MODALIAS 去 fnmatch 命中 alias 数据库。
 
     双向通配：数据库 pattern 可能带 `*`（如 usb:v046DpC52Bd*dc*），
@@ -189,7 +189,7 @@ def match_modalias(modalias: str, alias_db: List[AliasMatch]) -> List[AliasMatch
     所以：先按「数据库 pattern 匹配 设备串」试一次；若设备串本身含 `*`，
     再做一次「把设备串当 pattern 匹配数据库 pattern」。任一命中即记为匹配。
     """
-    hits: List[AliasMatch] = []
+    hits: list[AliasMatch] = []
     for am in alias_db:
         pat = am.pattern
         if fnmatch.fnmatchcase(modalias, pat) or (
@@ -200,12 +200,12 @@ def match_modalias(modalias: str, alias_db: List[AliasMatch]) -> List[AliasMatch
 
 def check(modalias: str,
           moddir: str = "",
-          alias_db: Optional[List[AliasMatch]] = None,
-          builtin_alias_db: Optional[List[AliasMatch]] = None,
-          blacklisted: Optional[List[str]] = None,
-          udev_has_kmod_rule: Optional[bool] = None,
+          alias_db: list[AliasMatch] | None = None,
+          builtin_alias_db: list[AliasMatch] | None = None,
+          blacklisted: list[str] | None = None,
+          udev_has_kmod_rule: bool | None = None,
           udev_rules_dir: str = "/usr/lib/udev/rules.d",
-          mod_file_exists: Optional[Callable[[str], bool]] = None) -> LinkReport:
+          mod_file_exists: Callable[[str], bool] | None = None) -> LinkReport:
     """沿 MODALIAS 链路逐段判定驱动能否被 udev 自动加载。
 
     mod_file_exists : 可选 callable(module)->bool，注入「该模块 .ko 是否存在」
@@ -352,7 +352,7 @@ def format_report(rep: LinkReport) -> str:
         + ("  ✓ 可自动加载" if rep.ok else "  ✗ 需人工处理"),
     ]
     if rep.matches:
-        lines.append(f"  alias 命中 : "
+        lines.append("  alias 命中 : "
                     + ", ".join(f"{am.module} ({am.source or '?'})"
                                  for am in rep.matches))
     if rep.available_modules:
@@ -383,7 +383,7 @@ def _shell_contract(rep: LinkReport) -> None:
     print(f"FINDINGS={kinds}")
 
 
-def main(argv: Optional[List[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description="驱动自动加载链路检查（MODALIAS → alias → .ko → blacklist → udev）")
     ap.add_argument("modalias", nargs="?", default="",

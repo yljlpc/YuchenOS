@@ -13,18 +13,16 @@ gui/theme_qt.py — Aurora DE 融合主题（PySide6/Qt6 版）
 """
 
 from __future__ import annotations
-from typing import Dict, Optional
 
-from PySide6.QtCore import Qt, QRectF
-from PySide6.QtGui import QColor, QFont, QBrush, QPainter, QPen, QPalette
+
+from PySide6.QtGui import QColor, QFont, QPalette
 from PySide6.QtWidgets import QApplication
-
 
 # ================================================================
 # 设计令牌定义（对照 tokens.css）
 # ================================================================
 
-ACCENT_TABLE: Dict[str, dict] = {
+ACCENT_TABLE: dict[str, dict] = {
     # Breeze/DDE 系
     "blue": {"h": 210, "s": 92, "l": 52},
     "violet": {"h": 262, "s": 78, "l": 62},
@@ -74,34 +72,34 @@ def _hsl_to_qcolor(h: int, s: int, l: int) -> QColor:
 
 class QtTheme:
     """Aurora DE 融合主题管理器（PySide6）。
-    
+
     对应 LingmoUI.LingmoTheme 的 Python 绑定实现。
     """
-    
+
     def __init__(self, mode: str = "light", accent: str = "blue"):
         self.mode = mode
         self.accent = accent
         self._palette = None
         self._stylesheet = ""
         self._apply()
-    
+
     def set_mode(self, mode: str) -> None:
         if mode not in THEME_MODES:
             raise ValueError(f"mode must be one of {THEME_MODES}, got {mode!r}")
         self.mode = mode
         self._apply()
-    
+
     def set_accent(self, accent: str) -> None:
         if accent not in ACCENT_NAMES:
             raise ValueError(f"accent must be one of {ACCENT_NAMES}, got {accent!r}")
         self.accent = accent
         self._apply()
-    
+
     def _apply(self) -> None:
         base = _get_base_colors(self.mode)
         ac = ACCENT_TABLE[self.accent]
         color = _hsl_to_qcolor(ac["h"], ac["s"], ac["l"])
-        
+
         # 构建 Qt Palette
         self._palette = QPalette()
         self._palette.setColor(QPalette.Window, QColor(base["bg"]))
@@ -115,7 +113,7 @@ class QtTheme:
         self._palette.setColor(QPalette.ButtonText, QColor(base["fg"]))
         self._palette.setColor(QPalette.Highlight, color)
         self._palette.setColor(QPalette.Link, color)
-        
+
         # 功能色
         self.success = QColor(base["success"])
         self.warning = QColor(base["warning"])
@@ -128,7 +126,7 @@ class QtTheme:
         press_l = max(ac["l"] - 7, 10)
         self.accent_hover = _hsl_to_qcolor(ac["h"], ac["s"], hover_l)
         self.accent_press = _hsl_to_qcolor(ac["h"], ac["s"], press_l)
-        
+
         # 圆角 & 间距（像素值）
         self.radius_sm = 4       # --r-sm ≈ 10px
         self.radius_md = 8       # --r-md ≈ 14px
@@ -137,12 +135,12 @@ class QtTheme:
         self.space_sm = 8        # --space-2
         self.space_md = 12       # --space-3
         self.space_lg = 16       # --space-4
-        
+
         # 字体
         self.font_title = QFont("Microsoft YaHei", 18, QFont.Bold)
         self.font_body = QFont("Microsoft YaHei", 13)
         self.font_mono = QFont("Cascadia Code", 12)
-        
+
         # 生成 StyleSheet
         self._stylesheet = f"""
             QMainWindow {{ background-color: {base['bg']}; }}
@@ -167,7 +165,7 @@ class QtTheme:
                 border-radius: 4px;
             }}
         """
-    
+
     def apply_to_app(self, app: QApplication) -> None:
         """将主题应用到整个应用程序。"""
         app.setPalette(self._palette)
@@ -239,7 +237,7 @@ def _get_base_colors(mode: str) -> dict:
 
 
 # 全局单例
-_current_theme: Optional[QtTheme] = None
+_current_theme: QtTheme | None = None
 
 
 def get_theme(mode: str = "light", accent: str = "blue") -> QtTheme:

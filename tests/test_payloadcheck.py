@@ -200,7 +200,7 @@ def test_cli_exit_codes():
         capture_output=True, text=True,
         cwd=os.path.join(os.path.dirname(__file__), ".."))
     assert r2.returncode == 0, f"无缺失退出码应 0，实际 {r2.returncode}"
-    print(f"  ✓ test_cli_exit_codes passed (fatal=1, ok=0)")
+    print("  ✓ test_cli_exit_codes passed (fatal=1, ok=0)")
 
 
 # ---------------------------------------------------------------------------

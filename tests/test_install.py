@@ -6,12 +6,12 @@ tests/test_install.py — 安装计划生成单元测试
 覆盖 build_plan / execute (dry-run) / report。
 不涉及真实写盘，使用合成参数验证命令序列生成逻辑。
 """
-import sys
 import os
+import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from core.install import build_plan, execute, report, InstallPlan
+from core.install import InstallPlan, build_plan, execute, report
 
 
 def _synthetic_rootfs(path: str = "/tmp/yuchenos-fake-rootfs") -> str:
@@ -132,6 +132,7 @@ def test_abi_preflight_missing_rootfs():
 def test_lsm_preflight_missing_grub():
     """lsm_preflight 在缺失 grub 配置时应安全降级为 ok=True。"""
     import tempfile
+
     from core.install import lsm_preflight
     with tempfile.TemporaryDirectory() as td:
         pf = lsm_preflight(td)  # 无 etc/default/grub
@@ -168,8 +169,8 @@ def test_install_plan_save_load():
 
 def test_wizard_full_install_flow():
     """模拟完整向导流程：建盘 → 选盘 → 推进到 INSTALL → install()。"""
-    from core.wizard import Wizard
     from core.hardware import Disk
+    from core.wizard import Wizard
 
     w = Wizard()
     # 注入可用盘

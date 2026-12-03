@@ -9,11 +9,13 @@ gui/icon_engine.py — YuchenOS 图标引擎
 - 12 色固定调色板（详见 docs/ICON_SPEC.md）
 """
 from __future__ import annotations
+
+import base64
+import contextlib
 import os
 import sys
-import re
-import base64
-from typing import Dict, Optional, Tuple
+
+from PySide6.QtGui import QIcon
 
 # 支持路径
 _project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -35,13 +37,13 @@ class IconColor:
 
 class IconEngine:
     """图标引擎 — 加载/缓存/渲染 SVG 图标为 QIcon
-    
+
     默认使用 gui/icons/ui_style/ 目录下的 MIUI 风格图标。
     """
 
-    def __init__(self, icon_dir: str = None):
+    def __init__(self, icon_dir: str | None = None):
         self._icon_dir = icon_dir or os.path.join(os.path.dirname(__file__), "icons", "ui_style")
-        self._cache: Dict[str, dict] = {}
+        self._cache: dict[str, dict] = {}
         self._load_registry()
 
     def _load_registry(self):
@@ -50,21 +52,21 @@ class IconEngine:
         if os.path.exists(manifest_path):
             import json
             try:
-                with open(manifest_path, 'r', encoding='utf-8') as f:
+                with open(manifest_path, encoding='utf-8') as f:
                     data = json.load(f)
                     for item in data.get('icons', []):
                         self._cache[item['label']] = item
             except Exception:
                 pass
 
-    def get_icon(self, name: str, color: str = IconColor.ACCENT, size: int = 24) -> "QIcon":
+    def get_icon(self, name: str, color: str = IconColor.ACCENT, size: int = 24) -> QIcon:
         """获取图标对象
-        
+
         Args:
             name: 图标名称（对应 ui_style/*.svg 文件名）
             color: 颜色覆盖（MIUI 图标自带渐变，此参数仅作备选）
             size: 目标尺寸
-        
+
         Returns:
             QIcon 对象，未找到时返回空 QIcon
         """
@@ -85,7 +87,7 @@ class IconEngine:
         self._cache[cache_key] = icon
         return icon
 
-    def _find_svg(self, name: str) -> Optional[str]:
+    def _find_svg(self, name: str) -> str | None:
         """查找 SVG 文件，优先从 ui_style 目录查找"""
         search_dirs = [
             self._icon_dir,  # gui/icons/ui_style/
@@ -105,12 +107,12 @@ class IconEngine:
                     return os.path.join(d, matches[0])
         return None
 
-    def _svg_to_qicon(self, svg_path: str, size: int) -> "QIcon":
+    def _svg_to_qicon(self, svg_path: str, size: int) -> QIcon:
         """将 SVG 文件转换为 QIcon（保持原有渐变色）"""
-        from PySide6.QtGui import QIcon, QPixmap
         from PySide6.QtCore import Qt
+        from PySide6.QtGui import QIcon, QPixmap
 
-        with open(svg_path, 'r', encoding='utf-8') as f:
+        with open(svg_path, encoding='utf-8') as f:
             svg_content = f.read()
 
         b64 = base64.b64encode(svg_content.encode()).decode()
@@ -123,10 +125,8 @@ class IconEngine:
             with open(temp_path, 'w') as tf:
                 tf.write(svg_content)
             pm.load(temp_path)
-            try:
+            with contextlib.suppress(BaseException):
                 os.remove(temp_path)
-            except:
-                pass
 
         if pm.isNull():
             return QIcon()
@@ -141,38 +141,38 @@ class IconEngine:
 def create_button_with_icon(text: str, icon_name: str, engine: IconEngine = None,
                              color: str = IconColor.ACCENT, size: int = 20) -> tuple:
     """便捷函数：创建带图标的按钮
-    
+
     Returns:
         (QPushButton, QIcon) 对
     """
     if engine is None:
         engine = IconEngine()
-    
-    from PySide6.QtWidgets import QPushButton
+
     from PySide6.QtCore import QSize
-    
+    from PySide6.QtWidgets import QPushButton
+
     btn = QPushButton(text)
     icon = engine.get_icon(icon_name, color, size)
     if not icon.isNull():
         btn.setIcon(icon)
         btn.setIconSize(QSize(size, size))
-    
+
     return btn
 
 
 def create_toolbar_actions(wizard_instance, engine: IconEngine = None) -> dict:
     """为向导实例创建工具栏操作映射
-    
+
     Args:
         wizard_instance: Wizard 实例（用于访问阶段状态）
         engine: 图标引擎实例
-    
+
     Returns:
         dict: stage_key -> (title, icon_name, help_text)
     """
     if engine is None:
         engine = IconEngine()
-    
+
     stages = {
         "WELCOME": ("欢迎", "welcome", "开始安装向导"),
         "LANGUAGE": ("语言", "language", "选择系统语言"),
@@ -185,5 +185,5 @@ def create_toolbar_actions(wizard_instance, engine: IconEngine = None) -> dict:
         "INSTALL": ("确认安装", "install", "执行安装"),
         "DONE": ("完成", "done", "安装完成"),
     }
-    
+
     return stages

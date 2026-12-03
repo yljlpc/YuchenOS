@@ -41,9 +41,7 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass, field, asdict
-from typing import List, Optional, Tuple
-
+from dataclasses import asdict, dataclass, field
 
 # ---------------------------------------------------------------------------
 # 非设备中断行（SMP / 内核内部中断），行尾只有中断类型、没有 device。
@@ -63,7 +61,7 @@ _MSI_TYPES = re.compile(r"^(PCI-MSI|MSI|MSI-X|IR-PCI-MSI|MPIC)\b")
 class IrqSource:
     """一个中断源（/proc/interrupts 的一行）。"""
     name: str                       # 中断号，如 "0" / "8" / "255"
-    counts: List[int]               # 每 CPU 计数（CPU0, CPU1, ...）
+    counts: list[int]               # 每 CPU 计数（CPU0, CPU1, ...）
     irq_type: str = ""              # 行尾类型：IO-APIC-edge / PCI-MSI / ...
     device: str = ""                # 设备名（非设备中断行为空）
     total: int = 0                  # 所有 CPU 计数之和
@@ -86,7 +84,7 @@ class IrqSource:
 class DeltaSample:
     """两次采样的差值结果（判饱和用）。"""
     elapsed_s: float = 0.0
-    busy: List[Tuple[str, int, str]] = field(default_factory=list)   # (name, delta, top_cpu)
+    busy: list[tuple[str, int, str]] = field(default_factory=list)   # (name, delta, top_cpu)
 
 
 # ---------------------------------------------------------------------------
@@ -99,8 +97,8 @@ class IrqReport:
     n_sources: int = 0
     n_device_irqs: int = 0
     n_smp_internal: int = 0
-    evidence: List[str] = field(default_factory=list)   # 每条结论的指回依据
-    sources: List[dict] = field(default_factory=list)   # 各源摘要（json 友好）
+    evidence: list[str] = field(default_factory=list)   # 每条结论的指回依据
+    sources: list[dict] = field(default_factory=list)   # 各源摘要（json 友好）
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -109,7 +107,7 @@ class IrqReport:
 # ---------------------------------------------------------------------------
 # 解析 /proc/interrupts
 # ---------------------------------------------------------------------------
-def parse_interrupts(text: str) -> List[IrqSource]:
+def parse_interrupts(text: str) -> list[IrqSource]:
     """解析 /proc/interrupts 文本为 IrqSource 列表。
 
     格式（第一行表头 + 后续数据行）：
@@ -137,7 +135,7 @@ def parse_interrupts(text: str) -> List[IrqSource]:
         # 容错：从第一数据行推断
         n_cpu = 1
 
-    sources: List[IrqSource] = []
+    sources: list[IrqSource] = []
     for ln in lines[1:]:
         if not ln.strip():
             continue
@@ -161,8 +159,8 @@ def parse_interrupts(text: str) -> List[IrqSource]:
         if not tokens:
             continue
         # 前 n_cpu 个 token 必须是数字（计数）
-        counts: List[int] = []
-        trailing: List[str] = []
+        counts: list[int] = []
+        trailing: list[str] = []
         for i, tok in enumerate(tokens):
             if i < n_cpu:
                 try:
@@ -211,7 +209,7 @@ def parse_interrupts(text: str) -> List[IrqSource]:
 def sample(path: str = "/proc/interrupts") -> dict:
     """读取一次 /proc/interrupts 快照，返回可直接传给 delta() 的 dict。"""
     try:
-        with open(path, "r") as f:
+        with open(path) as f:
             text = f.read()
     except OSError:
         return {}
@@ -224,7 +222,7 @@ def delta(prev: dict, curr: dict, elapsed_s: float = 0.0) -> DeltaSample:
         return DeltaSample(elapsed_s=elapsed_s)
     prev_srcs = {s.name: s for s in parse_interrupts(prev.get("text", ""))}
     curr_srcs = {s.name: s for s in parse_interrupts(curr.get("text", ""))}
-    busy: List[Tuple[str, int, str]] = []
+    busy: list[tuple[str, int, str]] = []
     for name, cs in curr_srcs.items():
         ps = prev_srcs.get(name)
         if ps is None:
@@ -249,9 +247,9 @@ def delta(prev: dict, curr: dict, elapsed_s: float = 0.0) -> DeltaSample:
 # 诊断主入口
 # ---------------------------------------------------------------------------
 def diagnose(
-    text: Optional[str] = None,
+    text: str | None = None,
     path: str = "/proc/interrupts",
-    delta_sample: Optional[DeltaSample] = None,
+    delta_sample: DeltaSample | None = None,
     saturation_threshold: int = 50000,
 ) -> IrqReport:
     """对中断系统做健康度判定。
@@ -267,7 +265,7 @@ def diagnose(
     # 获取文本
     if text is None:
         try:
-            with open(path, "r") as f:
+            with open(path) as f:
                 text = f.read()
         except OSError:
             rep.verdict = "BROKEN"
@@ -349,10 +347,8 @@ def format_report(rep: IrqReport) -> str:
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
-def main(argv: Optional[List[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     import argparse
-    import json
-    import time
 
     ap = argparse.ArgumentParser(prog="python3 -m core.irqdiag",
                                  description="中断系统诊断器（零依赖）")

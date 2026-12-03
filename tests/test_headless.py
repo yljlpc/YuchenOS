@@ -3,10 +3,12 @@
 
 from __future__ import annotations
 
-import sys, os
+import os
+import sys
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from core import wizard, hardware, partitioning, install
+from core import hardware, partitioning, wizard
 
 
 def _writable_test_disks() -> list:
@@ -139,7 +141,7 @@ def partition_features() -> None:
     p4 = partitioning.make_plan(disk, disks, layout="wipe", root_fs="btrfs")
     root_a = next(a for a in p4.actions if a.get("label") == "root")
     assert root_a["fs"] == "btrfs", f"root_fs 应为 btrfs, got {root_a['fs']}"
-    print(f"[6] ✓ wipe + btrfs root_fs OK")
+    print("[6] ✓ wipe + btrfs root_fs OK")
 
 
 def wizard_flow() -> None:

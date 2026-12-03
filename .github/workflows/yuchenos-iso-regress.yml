@@ -376,6 +376,62 @@ jobs:
           set -o pipefail
           python3 tests/test_security_audit.py 2>&1 | tee /tmp/st_security_audit.log
 
+      - name: "Self-test: Hardware detection & format"
+        id: st_hardware
+        continue-on-error: true
+        working-directory: repo
+        run: |
+          set -o pipefail
+          python3 tests/test_hardware.py 2>&1 | tee /tmp/st_hardware.log
+
+      - name: "Self-test: Partitioning plans & guardrails"
+        id: st_partitioning
+        continue-on-error: true
+        working-directory: repo
+        run: |
+          set -o pipefail
+          python3 tests/test_partitioning.py 2>&1 | tee /tmp/st_partitioning.log
+
+      - name: "Self-test: Wizard state machine"
+        id: st_wizard
+        continue-on-error: true
+        working-directory: repo
+        run: |
+          set -o pipefail
+          python3 tests/test_wizard.py 2>&1 | tee /tmp/st_wizard.log
+
+      - name: "Self-test: Install flow (UEFI/BIOS dry-run)"
+        id: st_install
+        continue-on-error: true
+        working-directory: repo
+        run: |
+          set -o pipefail
+          python3 tests/test_install.py 2>&1 | tee /tmp/st_install.log
+
+      - name: "Self-test: Mirror source detection"
+        id: st_mirror_detect
+        continue-on-error: true
+        working-directory: repo
+        run: |
+          set -o pipefail
+          python3 tests/test_mirror_detect.py 2>&1 | tee /tmp/st_mirror_detect.log
+
+      - name: "Self-test: Peripheral database lookup"
+        id: st_peripheral_db
+        continue-on-error: true
+        working-directory: repo
+        run: |
+          set -o pipefail
+          python3 tests/test_peripheral_db.py 2>&1 | tee /tmp/st_peripheral_db.log
+
+      - name: "Self-test: Kernel vulnerability guard (CVE-2026-98232)"
+        id: st_vuln_guard
+        continue-on-error: true
+        working-directory: repo
+        run: |
+          set -o pipefail
+          python3 tests/test_vuln_guard.py 2>&1 | tee /tmp/st_vuln_guard.log
+
       - name: "Self-test: Integration demo script"
         id: st_demo_script
         continue-on-error: true
@@ -417,6 +473,13 @@ jobs:
           echo "qemugdb capture    : ${{ steps.st_qemugdb.outcome }}"
           echo "vfs is_in_use      : ${{ steps.st_vfs_guard.outcome }}"
           echo "security audit     : ${{ steps.st_security_audit.outcome }}"
+          echo "hardware detect    : ${{ steps.st_hardware.outcome }}"
+          echo "partitioning plans : ${{ steps.st_partitioning.outcome }}"
+          echo "wizard state       : ${{ steps.st_wizard.outcome }}"
+          echo "install flow       : ${{ steps.st_install.outcome }}"
+          echo "mirror detect      : ${{ steps.st_mirror_detect.outcome }}"
+          echo "peripheral db      : ${{ steps.st_peripheral_db.outcome }}"
+          echo "vuln guard         : ${{ steps.st_vuln_guard.outcome }}"
           echo "integration demo   : ${{ steps.st_demo_script.outcome }}"
           echo "full integration   : ${{ steps.st_integration.outcome }}"
           if [ "${{ steps.st_headless.outcome }}" != "success" ] || \
@@ -438,6 +501,13 @@ jobs:
              [ "${{ steps.st_qemugdb.outcome }}" != "success" ] || \
              [ "${{ steps.st_vfs_guard.outcome }}" != "success" ] || \
              [ "${{ steps.st_security_audit.outcome }}" != "success" ] || \
+             [ "${{ steps.st_hardware.outcome }}" != "success" ] || \
+             [ "${{ steps.st_partitioning.outcome }}" != "success" ] || \
+             [ "${{ steps.st_wizard.outcome }}" != "success" ] || \
+             [ "${{ steps.st_install.outcome }}" != "success" ] || \
+             [ "${{ steps.st_mirror_detect.outcome }}" != "success" ] || \
+             [ "${{ steps.st_peripheral_db.outcome }}" != "success" ] || \
+             [ "${{ steps.st_vuln_guard.outcome }}" != "success" ] || \
              [ "${{ steps.st_demo_script.outcome }}" != "success" ] || \
              [ "${{ steps.st_integration.outcome }}" != "success" ]; then
             echo "::error::安装器自测未通过 —— 见上方 step 输出"

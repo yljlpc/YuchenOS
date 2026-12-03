@@ -190,7 +190,7 @@ def test_cli_exit_codes():
         [sys.executable, "-m", "core.iso_packcheck", tree],
         capture_output=True, text=True, cwd=base)
     assert bad.returncode == 2, f"未给介质 应退出 2，实际 {bad.returncode}"
-    print(f"  ✓ test_cli_exit_codes passed (ok=0, over=1, bad=2)")
+    print("  ✓ test_cli_exit_codes passed (ok=0, over=1, bad=2)")
 
 
 def main():

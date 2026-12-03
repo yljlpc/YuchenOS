@@ -40,9 +40,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from dataclasses import dataclass, field, asdict
-from typing import List, Optional, Tuple
-
+from dataclasses import asdict, dataclass, field
 
 # ---------------------------------------------------------------------------
 # 常量：哪些系统目录是"碰不得"的（清理时标红，绝不建议删除）
@@ -66,10 +64,7 @@ LIKELY_COLD_DIR_HINTS: tuple = (
 def is_protected(relpath: str) -> bool:
     """该路径是否落在受保护的系统目录。"""
     p = relpath.lstrip("/")
-    for pref in PROTECTED_DIR_PREFIXES:
-        if p.startswith(pref) or p == pref.rstrip("/"):
-            return True
-    return False
+    return any(p.startswith(pref) or p == pref.rstrip("/") for pref in PROTECTED_DIR_PREFIXES)
 
 
 # ---------------------------------------------------------------------------
@@ -98,11 +93,11 @@ class ColdReport:
     now: float = 0.0
     threshold_days: int = 90          # 最后活跃超过 N 天 → 冷
     min_size_bytes: int = 0           # 最小尺寸门槛
-    atime_reliable: Optional[bool] = None   # None=未知, True/False
+    atime_reliable: bool | None = None   # None=未知, True/False
     scanned_dirs: int = 0
-    candidates: List[ColdCandidate] = field(default_factory=list)
-    dir_summary: List[Tuple[str, int, int]] = field(default_factory=list)
-    protected_hits: List[ColdCandidate] = field(default_factory=list)
+    candidates: list[ColdCandidate] = field(default_factory=list)
+    dir_summary: list[tuple[str, int, int]] = field(default_factory=list)
+    protected_hits: list[ColdCandidate] = field(default_factory=list)
 
     @property
     def total_reclaimable_bytes(self) -> int:
@@ -124,7 +119,7 @@ class ColdReport:
 # ---------------------------------------------------------------------------
 # atime 可靠性探测（文章注意事项第 1 条）
 # ---------------------------------------------------------------------------
-def detect_atime_reliable(root: str = "/") -> Optional[bool]:
+def detect_atime_reliable(root: str = "/") -> bool | None:
     """读 /proc/self/mountinfo 判 root 所在挂载是否记录了 atime。
 
     mountinfo 每行（空格分隔，1-based）：
@@ -138,7 +133,7 @@ def detect_atime_reliable(root: str = "/") -> Optional[bool]:
       读不到 /proc   → 返回 None（未知，按可用处理，标注即可）
     """
     try:
-        with open("/proc/self/mountinfo", "r") as fh:
+        with open("/proc/self/mountinfo") as fh:
             lines = fh.readlines()
     except OSError:
         return None
@@ -170,7 +165,7 @@ def detect_atime_reliable(root: str = "/") -> Optional[bool]:
 # ---------------------------------------------------------------------------
 # 核心扫描
 # ---------------------------------------------------------------------------
-def _stat_last_active(path: str) -> Optional[Tuple[int, float, str]]:
+def _stat_last_active(path: str) -> tuple[int, float, str] | None:
     """返回 (size, last_active_ts, source)。source 标注判定依据。
 
     取 max(atime, mtime) 作为"最后活跃"，最保守 —— 不漏判仍在被读的文件。
@@ -190,8 +185,8 @@ def scan(root: str,
          threshold_days: int = 90,
          min_size_bytes: int = 0,
          follow_symlinks: bool = False,
-         now: Optional[float] = None,
-         atime_reliable: Optional[bool] = None) -> ColdReport:
+         now: float | None = None,
+         atime_reliable: bool | None = None) -> ColdReport:
     """扫一遍 root，找出「又大 + 很久没碰」的冷数据候选。
 
     threshold_days : 最后活跃超过 N 天 → 判冷（0 表示只看尺寸）
@@ -248,7 +243,7 @@ def scan(root: str,
     return rep
 
 
-def top_candidates(rep: ColdReport, n: int = 20) -> List[ColdCandidate]:
+def top_candidates(rep: ColdReport, n: int = 20) -> list[ColdCandidate]:
     """前 N 大候选（已按 size 降序）。排除受保护目录的另计。"""
     return [c for c in rep.candidates if not c.system_dir][:n]
 
@@ -306,7 +301,7 @@ def format_report(rep: ColdReport, top: int = 20) -> str:
     return "\n".join(lines)
 
 
-def main(argv: Optional[List[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description="rootfs 冷数据探测（又大 + 很久没碰；只读不删）")
     ap.add_argument("root", help="要扫描的 rootfs / 目录")

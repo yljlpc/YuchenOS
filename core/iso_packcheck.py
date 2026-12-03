@@ -30,11 +30,9 @@ from __future__ import annotations
 
 import os
 import sys
-from dataclasses import dataclass, field, asdict
-from typing import Optional, List
+from dataclasses import asdict, dataclass, field
 
 from core.payloadcheck import read_ext4_superblock
-
 
 # ---------------------------------------------------------------------------
 # 介质容量预设（字节）。键 = 介质档位名，值 = 该档位可容纳的 ISO 字节上限。
@@ -85,9 +83,9 @@ class PackCheckVerdict:
     media_sectors: int = 0        # 介质容量折算扇区（512）
     est_sectors: int = 0          # 估算总大小折算扇区
     margin_bytes: int = 0         # 容量 − 估算（正=有富余，负=超）
-    payloads: List[PayloadEstimate] = field(default_factory=list)
+    payloads: list[PayloadEstimate] = field(default_factory=list)
     worst: str = ""               # 最逼近/超容量的载荷路径
-    evidence: List[str] = field(default_factory=list)
+    evidence: list[str] = field(default_factory=list)
     note: str = ""
 
     @property
@@ -128,9 +126,9 @@ def estimate_payload(path: str) -> PayloadEstimate:
     return est
 
 
-def collect_payloads(tree_dir: str) -> List[str]:
+def collect_payloads(tree_dir: str) -> list[str]:
     """递归收集 ISO 目录树里的载荷文件（排除引导小文件可选，默认全收）。"""
-    out: List[str] = []
+    out: list[str] = []
     if not os.path.isdir(tree_dir):
         return out
     for root, _dirs, files in os.walk(tree_dir):
@@ -228,7 +226,7 @@ def format_report(rep: PackCheckVerdict) -> str:
     return "\n".join(lines)
 
 
-def main(argv: Optional[List[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     import argparse
     ap = argparse.ArgumentParser(
         prog="python3 -m core.iso_packcheck",

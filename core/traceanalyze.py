@@ -37,7 +37,6 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
 
 # ---------------------------------------------------------------------------
 # trace-cmd report 的行格式（实测 trace-cmd 2.x）
@@ -120,21 +119,21 @@ class TraceReport:
     source: str = ""
     total_lines: int = 0
     parsed_lines: int = 0
-    switches: List[TraceEvent] = field(default_factory=list)
-    wakeups: List[TraceEvent] = field(default_factory=list)
-    pairings: List[Pairing] = field(default_factory=list)
-    unmatched_wakeups: List[TraceEvent] = field(default_factory=list)
-    problems: List[dict] = field(default_factory=list)
-    notes: List[str] = field(default_factory=list)
+    switches: list[TraceEvent] = field(default_factory=list)
+    wakeups: list[TraceEvent] = field(default_factory=list)
+    pairings: list[Pairing] = field(default_factory=list)
+    unmatched_wakeups: list[TraceEvent] = field(default_factory=list)
+    problems: list[dict] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
 
     # -- 便捷属性 ---------------------------------------------------------
     @property
-    def starved_pids(self) -> List[Tuple[int, str, float]]:
+    def starved_pids(self) -> list[tuple[int, str, float]]:
         """被唤醒但长时间没被切入的 PID（饥饿嫌疑）。
 
         返回 [(pid, comm, 最长等待秒数)]
         """
-        agg: Dict[int, Tuple[str, float]] = {}
+        agg: dict[int, tuple[str, float]] = {}
         for p in self.pairings:
             if p.wait_seconds < _STARVE_THRESHOLD:
                 continue
@@ -144,7 +143,7 @@ class TraceReport:
         return [(pid, comm, w) for pid, (comm, w) in sorted(agg.items(), key=lambda x: -x[1][1])]
 
     @property
-    def never_scheduled(self) -> List[Tuple[int, str, float]]:
+    def never_scheduled(self) -> list[tuple[int, str, float]]:
         """被唤醒过但**从未**被切入的 PID。
 
         语义边界（重要，别误用）：
@@ -174,7 +173,7 @@ class TraceReport:
         return out
 
     @property
-    def preempted(self) -> List[Tuple[int, str, float]]:
+    def preempted(self) -> list[tuple[int, str, float]]:
         """**曾经运行过**，之后被唤醒却再没被切入的 PID。
 
         这是最硬的饥饿证据 —— 它证明了这个进程本来能跑，
@@ -184,7 +183,7 @@ class TraceReport:
         返回 [(pid, comm, 最后一次唤醒时间戳)]
         """
         ever_ran = {e.next_pid for e in self.switches} | {e.prev_pid for e in self.switches}
-        last_wake: Dict[int, TraceEvent] = {}
+        last_wake: dict[int, TraceEvent] = {}
         for w in self.wakeups:
             last_wake[w.pid] = w
         out = []
@@ -276,7 +275,7 @@ class TraceReport:
 _STARVE_THRESHOLD = 1.0
 
 
-def _parse_line(raw: str, line_no: int) -> Optional[TraceEvent]:
+def _parse_line(raw: str, line_no: int) -> TraceEvent | None:
     """解析一行 trace-cmd report，命中调度事件则返回 TraceEvent。"""
     m = _RE_TASK.match(raw)
     if not m:
@@ -387,14 +386,14 @@ def _pair_wakeups(rep: TraceReport) -> None:
     ─────────────────────────────────────────────────────────────
     """
     # 按时间顺序合并两类事件
-    events: List[TraceEvent] = sorted(
+    events: list[TraceEvent] = sorted(
         rep.wakeups + rep.switches, key=lambda e: (e.timestamp, e.line_no)
     )
 
     # 每个 PID 的未消费唤醒队列（按时间升序）
-    pending: Dict[int, List[TraceEvent]] = {}
+    pending: dict[int, list[TraceEvent]] = {}
     # 记录每个 PID 是否已经被消费过唤醒（用于判定 unmatched 的归属）
-    consumed: Dict[int, int] = {}
+    consumed: dict[int, int] = {}
 
     for ev in events:
         if ev.kind == "wakeup":
@@ -437,7 +436,7 @@ def _pair_wakeups(rep: TraceReport) -> None:
     # 剩下的都是没被切入的唤醒
     # 注意：只有「最后那次唤醒之后进程再没运行过」才算真正未完成。
     # 如果进程在最后一次唤醒之后又运行了，那次唤醒已被后续切换覆盖，不算未完成。
-    last_run_ts: Dict[int, float] = {}
+    last_run_ts: dict[int, float] = {}
     for e in rep.switches:
         for p in (e.next_pid, e.prev_pid):
             last_run_ts[p] = max(last_run_ts.get(p, 0.0), e.timestamp)
@@ -451,7 +450,7 @@ def _pair_wakeups(rep: TraceReport) -> None:
 
 def format_report(rep: TraceReport, max_rows: int = 15) -> str:
     """渲染成人类可读报告。"""
-    L: List[str] = []
+    L: list[str] = []
     bar = "=" * 62
     L.append(bar)
     L.append("  调度事件分析报告")
@@ -515,7 +514,6 @@ def main(argv=None) -> int:
     import argparse
     import os
     import sys
-    from typing import Iterable
 
     ap = argparse.ArgumentParser(description="YuchenOS 调度事件分析器")
     ap.add_argument("trace", help="trace-cmd report 文本文件路径")
@@ -528,7 +526,7 @@ def main(argv=None) -> int:
     if not os.path.isfile(path):
         sys.stderr.write(f"文件不存在: {path}\n")
         return 3
-    with open(path, "r", encoding="utf-8", errors="replace") as f:
+    with open(path, encoding="utf-8", errors="replace") as f:
         text = f.read()
 
     rep = analyze(text, source=path)

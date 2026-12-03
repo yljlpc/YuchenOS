@@ -5,12 +5,12 @@ tests/test_peripheral_db.py — 外设数据库单元测试
 
 覆盖 vid_pid 查询、通用芯片 ID 识别、broken/unsafe 条目统计。
 """
-import sys
 import os
+import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from core.peripheral_db import get, stats, PeripheralEntry
+from core.peripheral_db import get, stats
 
 
 def test_known_device_lookup():

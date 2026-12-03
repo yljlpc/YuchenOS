@@ -40,7 +40,7 @@ MIT 许可），对应实现项目为：
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 
 @dataclass(frozen=True)

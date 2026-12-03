@@ -13,16 +13,16 @@ tests/test_network_download.py — 网络镜像下载引擎单元测试
 7. Error handling（错误处理）
 """
 
-import sys
-import os
-import tempfile
 import hashlib
+import os
+import sys
+import tempfile
 
 # 确保能导入 core 模块
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from core.network import DownloadConfig, DownloadResult, _compute_sha256, download
-from core.mirror_detect import detect_media_source, MediaSource, get_protocol, is_remote, is_local
+from core.mirror_detect import MediaSource, detect_media_source, get_protocol, is_local, is_remote
+from core.network import DownloadConfig, DownloadResult, _compute_sha256
 
 
 def test_detect_local_file():
@@ -30,7 +30,7 @@ def test_detect_local_file():
     # 存在的路径
     result = detect_media_source("/etc/passwd")
     assert result == MediaSource.LOCAL_FILE, f"Expected LOCAL_FILE, got {result}"
-    
+
     # 不存在的本地路径（可能有效）
     result = detect_media_source("/tmp/nonexistent_file_12345")
     assert result == MediaSource.LOCAL_FILE, f"Expected LOCAL_FILE, got {result}"
@@ -41,7 +41,7 @@ def test_detect_http_url():
     """测试 HTTP/HTTPS URL 检测。"""
     result = detect_media_source("http://example.com/file.iso")
     assert result == MediaSource.REMOTE_HTTP, f"Expected REMOTE_HTTP, got {result}"
-    
+
     result = detect_media_source("https://mirrors.example.com/yuchenos.iso")
     assert result == MediaSource.REMOTE_HTTP, f"Expected REMOTE_HTTP, got {result}"
     print("✓ test_detect_http_url passed")
@@ -91,7 +91,7 @@ def test_download_config_creation():
         verify_sha256="abc123",
         resume_supported=False,
     )
-    
+
     assert cfg.url == "http://example.com/test.iso"
     assert cfg.dest == "/tmp/test.iso"
     assert cfg.timeout_sec == 60
@@ -106,33 +106,33 @@ def test_compute_sha256():
     with tempfile.NamedTemporaryFile(delete=False) as f:
         f.write(b"hello world")
         tmp_path = f.name
-    
+
     try:
         sha256 = _compute_sha256(tmp_path)
         expected = hashlib.sha256(b"hello world").hexdigest()
         assert sha256 == expected, f"SHA256 mismatch: {sha256} != {expected}"
-        
+
         # 非空且为 hex 字符串
         assert len(sha256) == 64
         int(sha256, 16)  # 应能解析为十六进制
     finally:
         os.unlink(tmp_path)
-    
+
     print("✓ test_compute_sha256 passed")
 
 
 def test_progress_callback_invocation():
     """测试进度回调是否被正确调用（使用 mock）。"""
     calls = []
-    
+
     def mock_progress(downloaded, total, done):
         calls.append((downloaded, total, done))
-    
+
     # 由于我们没有真实的 HTTP 服务器，这里只测试回调签名
     # 实际集成会在 E2E 测试中验证
     mock_progress(1024, 10240, False)
     mock_progress(10240, 10240, True)
-    
+
     assert len(calls) == 2
     assert calls[0] == (1024, 10240, False)
     assert calls[1] == (10240, 10240, True)
@@ -147,13 +147,13 @@ def test_result_dataclass():
         sha256="abc123",
         resumed=True,
     )
-    
+
     assert result.path == "/tmp/test.iso"
     assert result.size == 1024 * 1024
     assert result.sha256 == "abc123"
     assert result.resumed is True
     assert result.error is None
-    
+
     # 失败情况
     error_result = DownloadResult(
         path="/tmp/fail.iso",
@@ -177,7 +177,7 @@ def test_chunk_size_defaults():
 
 if __name__ == "__main__":
     print("\n=== Network Download Tests ===\n")
-    
+
     tests = [
         test_detect_local_file,
         test_detect_http_url,
@@ -191,7 +191,7 @@ if __name__ == "__main__":
         test_result_dataclass,
         test_chunk_size_defaults,
     ]
-    
+
     failed = []
     for test in tests:
         try:
@@ -202,7 +202,7 @@ if __name__ == "__main__":
         except Exception as e:
             print(f"✗ {test.__name__}: UNEXPECTED ERROR: {e}")
             failed.append((test.__name__, str(e)))
-    
+
     print(f"\n{'='*50}")
     if failed:
         print(f"FAILED: {len(failed)}/{len(tests)} tests failed")

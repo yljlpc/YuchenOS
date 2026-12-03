@@ -53,11 +53,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Iterable, List, Optional
-
 
 # ---------------------------------------------------------------------------
 # 判定结论
@@ -154,8 +154,8 @@ def _parse_report(text: str) -> tuple:
     else:
         sample_event = ""
 
-    hotspots: List[tuple] = []
-    evidence: List[tuple] = []
+    hotspots: list[tuple] = []
+    evidence: list[tuple] = []
 
     # 定位表头行号
     header_idx = None
@@ -169,7 +169,7 @@ def _parse_report(text: str) -> tuple:
     header_line = text.splitlines()[header_idx - 1]
     # 列起始位置（用 "#" 之后的表头文字对齐）
     body = header_line.lstrip("#").strip()
-    cols: List[tuple] = []   # (name, start)
+    cols: list[tuple] = []   # (name, start)
     pos = 0
     for token in re.finditer(r"\S+", body):
         cols.append((token.group(0), token.start()))
@@ -182,7 +182,7 @@ def _parse_report(text: str) -> tuple:
         if not raw.strip() or raw.startswith("#"):
             continue
         # 按列位置切片
-        cells: List[str] = []
+        cells: list[str] = []
         for j, (name, start) in enumerate(cols):
             end = cols[j + 1][1] if j + 1 < len(cols) else len(raw)
             cells.append(raw[start:end].strip())
@@ -260,27 +260,27 @@ class PerfReport:
     """一次 CPU 消耗形态分析的完整结果。"""
     # -- perf stat 来源 --
     events: dict = field(default_factory=dict)          # 事件名 -> 原始值
-    task_clock_ms: Optional[float] = None
-    cpu_util_pct: Optional[float] = None
-    elapsed_sec: Optional[float] = None
-    context_switches: Optional[int] = None
-    page_faults: Optional[int] = None
+    task_clock_ms: float | None = None
+    cpu_util_pct: float | None = None
+    elapsed_sec: float | None = None
+    context_switches: int | None = None
+    page_faults: int | None = None
 
     # -- perf report 来源 --
-    samples: Optional[int] = None
+    samples: int | None = None
     sample_event: str = ""
-    hotspots: List[tuple] = field(default_factory=list)  # (符号, %, 样本数, 行号)
+    hotspots: list[tuple] = field(default_factory=list)  # (符号, %, 样本数, 行号)
 
     # -- /proc 采样来源 --
-    rounds: List[dict] = field(default_factory=list)      # [{pid: TaskSample}]
-    sampled_elapsed_ms: Optional[float] = None
+    rounds: list[dict] = field(default_factory=list)      # [{pid: TaskSample}]
+    sampled_elapsed_ms: float | None = None
     states: dict = field(default_factory=dict)            # 状态字符 -> 出现次数
 
     # -- 结论 --
     verdict: str = "NO_DATA"
-    reasons: List[str] = field(default_factory=list)
-    evidence: List[tuple] = field(default_factory=list)
-    problems: List[dict] = field(default_factory=list)
+    reasons: list[str] = field(default_factory=list)
+    evidence: list[tuple] = field(default_factory=list)
+    problems: list[dict] = field(default_factory=list)
 
     # -- 便捷属性 --
     @property
@@ -288,7 +288,7 @@ class PerfReport:
         return bool(self.events or self.hotspots or self.rounds)
 
     @property
-    def util_ratio(self) -> Optional[float]:
+    def util_ratio(self) -> float | None:
         """CPU 时间占墙钟时间的比例。
 
         perf stat 路径：task-clock / (elapsed)
@@ -318,7 +318,7 @@ class PerfReport:
         return None
 
     @property
-    def top_hotspots(self) -> List[tuple]:
+    def top_hotspots(self) -> list[tuple]:
         """开销最高的前 N 个热点符号。"""
         return sorted(self.hotspots, key=lambda h: -h[1])[:5]
 
@@ -423,7 +423,7 @@ def parse_proc_samples(text: str) -> PerfReport:
     同时兼容原生 /proc/<pid>/stat 行。
     """
     rep = PerfReport()
-    rounds: List[dict] = []
+    rounds: list[dict] = []
     cur: dict = {}
     for i, line in enumerate(text.splitlines(), 1):
         m = _RE_ROUND.match(line)
@@ -455,7 +455,7 @@ def parse_proc_samples(text: str) -> PerfReport:
             # 全量：pid(1) comm(2) state(3) ppid(4) ... utime(14) stime(15)
             # rest[0]=ppid(4) → utime 在 rest[10], stime 在 rest[11]
             if len(rest) >= 12:
-                try:
+                with contextlib.suppress(ValueError):
                     cur[int(m.group(1))] = TaskSample(
                         pid=int(m.group(1)),
                         comm=m.group(2),
@@ -463,8 +463,6 @@ def parse_proc_samples(text: str) -> PerfReport:
                         utime=int(rest[10]),
                         stime=int(rest[11]),
                     )
-                except ValueError:
-                    pass
     if cur:
         rounds.append(cur)
 
@@ -598,7 +596,7 @@ def _decide(rep: PerfReport) -> None:
 # 渲染
 # ---------------------------------------------------------------------------
 def format_report(rep: PerfReport, max_evidence: int = 8) -> str:
-    L: List[str] = []
+    L: list[str] = []
     bar = "=" * 62
     L.append(bar)
     L.append(" CPU 消耗形态分析")
@@ -622,7 +620,7 @@ def format_report(rep: PerfReport, max_evidence: int = 8) -> str:
     if rep.samples is not None:
         L.append(f" 采样数: {rep.samples}  (事件: {rep.sample_event or '?'})")
     if rep.state_breakdown:
-        L.append(f" 任务状态分布: "
+        L.append(" 任务状态分布: "
                  + "  ".join(f"{k}={v}" for k, v in sorted(rep.state_breakdown.items())))
     L.append("")
 
@@ -657,7 +655,7 @@ def to_json(rep: PerfReport) -> str:
 # ---------------------------------------------------------------------------
 # CLI: python3 -m core.perfanalyze --stat=... --report=... --proc=...
 # ---------------------------------------------------------------------------
-def main(argv: Optional[Iterable[str]] = None) -> int:
+def main(argv: Iterable[str] | None = None) -> int:
     import argparse
     import shlex
     import sys
@@ -671,11 +669,11 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
                     help="输出 shell 可 eval 的键值对")
     args = ap.parse_args(list(argv) if argv is not None else None)
 
-    def read(p: Optional[str]) -> str:
+    def read(p: str | None) -> str:
         if not p:
             return ""
         try:
-            with open(p, "r", encoding="utf-8", errors="replace") as f:
+            with open(p, encoding="utf-8", errors="replace") as f:
                 return f.read()
         except OSError as e:
             print(f"读取失败: {e}", file=sys.stderr)

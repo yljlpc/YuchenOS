@@ -23,8 +23,7 @@ core/partitioning.py — 分区计划生成与执行（安全护栏 + dry-run）
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field, asdict
-from typing import Optional
+from dataclasses import asdict, dataclass, field
 
 from . import hardware
 
@@ -58,7 +57,7 @@ class PartitionPlan:
 # ---------------------------------------------------------------------------
 # 护栏
 # ---------------------------------------------------------------------------
-def _guard(disk: hardware.Disk) -> Optional[str]:
+def _guard(disk: hardware.Disk) -> str | None:
     """返回拦截原因；None 表示允许。
 
     ⚠ 三类都必须拦：系统盘 / 安装介质盘 / **使用中的盘**。
@@ -126,7 +125,7 @@ def _resolve_swap_size(disk_bytes: int) -> str:
     return "16G"
 
 
-def _parse_swap(swap_size: str, disk_bytes: int) -> Optional[str]:
+def _parse_swap(swap_size: str, disk_bytes: int) -> str | None:
     """解析 swap_size 参数为 parted end spec 字符串，无则返回 None。"""
     if not swap_size or swap_size == "0":
         return None
@@ -275,10 +274,7 @@ def execute(plan: PartitionPlan, allow_write: bool = False) -> PartitionPlan:
     #   真写模式仍然严格拦截，护栏强度不变。
     disks = hardware.detect()
     d = next((x for x in disks if x.name == disk), None)
-    if d is None:
-        guard_reason = f"目标盘 {disk} 不存在（可能已被拔出或改名）"
-    else:
-        guard_reason = _guard(d)
+    guard_reason = f"目标盘 {disk} 不存在（可能已被拔出或改名）" if d is None else _guard(d)
 
     if guard_reason:
         if preview_only:

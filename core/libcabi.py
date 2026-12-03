@@ -61,9 +61,8 @@ import json
 import os
 import re
 import struct
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Iterable, List, Optional
-
 
 # ---------------------------------------------------------------------------
 # ELF 常量
@@ -98,7 +97,7 @@ class _Section:
     entsize: int
 
 
-def _read_elf_sections(data: bytes) -> List[_Section]:
+def _read_elf_sections(data: bytes) -> list[_Section]:
     """解析 ELF 节头表，返回节列表。失败返回空列表。"""
     if len(data) < 64 or data[:4] != _ELF_MAGIC:
         return []
@@ -123,7 +122,7 @@ def _read_elf_sections(data: bytes) -> List[_Section]:
     if e_shoff == 0 or e_shnum == 0:
         return []
 
-    raw: List[dict] = []
+    raw: list[dict] = []
     for i in range(e_shnum):
         off = e_shoff + i * e_shentsize
         try:
@@ -148,7 +147,7 @@ def _read_elf_sections(data: bytes) -> List[_Section]:
         s = raw[e_shstrndx]
         strtab = data[s["offset"]: s["offset"] + s["size"]]
 
-    out: List[_Section] = []
+    out: list[_Section] = []
     for s in raw:
         name = ""
         if strtab is not None:
@@ -341,7 +340,7 @@ def missing_versions(required: set, provided: set) -> set:
     return missing
 
 
-def max_glibc_version(versions: set) -> Optional[str]:
+def max_glibc_version(versions: set) -> str | None:
     """取供给/需求集合里最大的**发行版维度**版本（两位数）。
 
     刻意不返回三位数版本 —— 三位数是历史 ABI 维度，
@@ -448,7 +447,7 @@ def detect_libc_runtime_version(root: str = "") -> str:
     for rel in ("usr/lib/glibc-2.39.version", "lib/.gnu-ld.so.cfg"):
         pass
     try:
-        with open("/lib/.gnu-ld.so.cfg", "r", encoding="utf-8") as f:
+        with open("/lib/.gnu-ld.so.cfg", encoding="utf-8") as f:
             content = f.read()
         m = re.search(r"(\d+\.\d+(?:\.\d+)?)\s*#\s*GNU C Library", content)
         if m:
@@ -502,13 +501,13 @@ class BinaryFinding:
         }
 
 
-def scan_binaries(root: str, limit: int = 4000) -> List[BinaryFinding]:
+def scan_binaries(root: str, limit: int = 4000) -> list[BinaryFinding]:
     """扫描 rootfs 里的 ELF 二进制，找出 ABI 地板高于目标的。
 
     返回有问题的二进制列表（正常的不会出现在结果里）。
     """
     libc = detect_libc(root)
-    findings: List[BinaryFinding] = []
+    findings: list[BinaryFinding] = []
     scanned = 0
 
     for d in _SCAN_DIRS:
@@ -563,15 +562,15 @@ def scan_binaries(root: str, limit: int = 4000) -> List[BinaryFinding]:
 # ---------------------------------------------------------------------------
 # 报告
 # ---------------------------------------------------------------------------
-def format_report(root: str, libc: Optional[LibcInfo] = None,
-                  findings: Optional[List[BinaryFinding]] = None) -> str:
+def format_report(root: str, libc: LibcInfo | None = None,
+                  findings: list[BinaryFinding] | None = None) -> str:
     """Format LibcInfo as human-readable ABI compatibility report.    """
     if libc is None:
         libc = detect_libc(root)
     if findings is None:
         findings = scan_binaries(root)
 
-    L: List[str] = []
+    L: list[str] = []
     bar = "=" * 62
     L.append(bar)
     L.append(" C 库 ABI 地板检查")
@@ -638,10 +637,9 @@ def format_report(root: str, libc: Optional[LibcInfo] = None,
 # ---------------------------------------------------------------------------
 # CLI: python3 -m core.libcabi <rootfs>
 # ---------------------------------------------------------------------------
-def main(argv: Optional[Iterable[str]] = None) -> int:
+def main(argv: Iterable[str] | None = None) -> int:
     import argparse
     import shlex
-    import sys
 
     ap = argparse.ArgumentParser(description="YuchenOS C 库 ABI 地板检查器")
     ap.add_argument("root", help="目标 rootfs 目录（已挂载的根分区）")

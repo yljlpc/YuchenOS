@@ -78,7 +78,7 @@ def test_partition_normalizes_to_whole():
     assert 2000 in h.get("sdb", []), f"sdb 持有者应含 2000，实际 {h}"
     # 不应出现 "sdb3" 作为独立 key
     assert "sdb3" not in h, f"分区号不应保留为整盘名，实际 {h}"
-    print(f"  ✓ test_partition_normalizes_to_whole passed")
+    print("  ✓ test_partition_normalizes_to_whole passed")
 
 
 # ---------------------------------------------------------------------------
@@ -91,7 +91,7 @@ def test_nvme_partition():
     h = hardware._block_fd_holders(root, disk_names=None)
     assert "nvme0n1" in h, f"nvme0n1p2 应归一化到 nvme0n1，实际 {h}"
     assert 3000 in h.get("nvme0n1", [])
-    print(f"  ✓ test_nvme_partition passed")
+    print("  ✓ test_nvme_partition passed")
 
 
 # ---------------------------------------------------------------------------
@@ -104,7 +104,7 @@ def test_non_block_fd_ignored():
     h = hardware._block_fd_holders(root, disk_names=None)
     # urandom/null/pts 都不是整块设备，应无任何持有
     assert not h, f"纯字符设备/管道 fd 不应计入，实际 {h}"
-    print(f"  ✓ test_non_block_fd_ignored passed (无整块设备持有)")
+    print("  ✓ test_non_block_fd_ignored passed (无整块设备持有)")
 
 
 # ---------------------------------------------------------------------------
@@ -121,7 +121,7 @@ def test_disk_name_filter():
     # 不过滤则两个都有
     h_all = hardware._block_fd_holders(root, disk_names=None)
     assert "sda" in h_all and "sdz" in h_all, f"不过滤应含两盘，实际 {h_all}"
-    print(f"  ✓ test_disk_name_filter passed")
+    print("  ✓ test_disk_name_filter passed")
 
 
 # ---------------------------------------------------------------------------

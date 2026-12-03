@@ -5,13 +5,14 @@
 （ABI 冲突硬拦截、Wayland 阻塞仅告警）。
 """
 import os
+import shutil
 import sys
 import tempfile
-import shutil
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from core import install, libcabi
+from core import install
+
 # 复用 ABI 测试里已验证的合成 ELF 构造器（同时支持 verneed / verdef）
 from test_libcabi import _synth_elf
 

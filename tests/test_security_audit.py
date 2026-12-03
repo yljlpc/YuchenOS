@@ -23,7 +23,6 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from core import security_audit as SA
 
-
 # ---------------------------------------------------------------------------
 # Helpers for synthetic inputs
 # ---------------------------------------------------------------------------

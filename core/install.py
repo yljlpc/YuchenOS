@@ -20,10 +20,9 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-from dataclasses import dataclass, field, asdict
-from typing import Optional
+from dataclasses import asdict, dataclass, field
 
-from . import libcabi, wayland, lsmcheck
+from . import libcabi, lsmcheck, wayland
 
 
 @dataclass
@@ -183,9 +182,9 @@ class InstallPlan:
     dry_run: bool = True
     actions: list = field(default_factory=list)
     log: list = field(default_factory=list)
-    abi: Optional[AbiPreflight] = None       # 写盘前的 ABI 预检结果
-    wayland: Optional[dict] = None           # 写盘前的 Wayland/musl 就绪度
-    lsm: Optional[LsmPreflight] = None       # 写盘前的 LSM 安全配置预检
+    abi: AbiPreflight | None = None       # 写盘前的 ABI 预检结果
+    wayland: dict | None = None           # 写盘前的 Wayland/musl 就绪度
+    lsm: LsmPreflight | None = None       # 写盘前的 LSM 安全配置预检
     # LUKS 加密支持（Phase 3a）
     encrypted: bool = False                  # 是否对根分区启用 LUKS2 加密
     luks_version: str = "luks2"              # LUKS 版本 ("luks1" | "luks2")
@@ -221,7 +220,7 @@ def _mkfs_cmds(plan: InstallPlan) -> list[str]:
         cmds.append(f"cryptsetup open {plan.target_root} {mapper_name}")
         # 后续 mkfs 操作在 /dev/mapper/encrypted_root 上执行
         plan._mapper_device = f"/dev/mapper/{mapper_name}"
-    
+
     if plan.target_efi:
         cmds.append(f"mkfs.vfat -F 32 {plan.target_efi}")
     # 根据 root_fs 选择格式化命令（若加密则用 mapper device）
@@ -259,13 +258,13 @@ def _grub_cmds(plan: InstallPlan) -> list[str]:
             f"cryptdevice={plan.target_root}:"
             f"encrypted_root root=/dev/mapper/encrypted_root"
         )
-    
+
     if plan.boot_mode == "uefi" and plan.target_efi:
         return [
-            f"grub-install --bootloader-id=yuchenos "
-            f"--efi-directory=/mnt/yuchen-install/efi "
-            f"--target=x86_64-efi",
-            f"grub-mkconfig -o /mnt/yuchen-install/efi/EFI/yuchenos/grub.cfg",
+            "grub-install --bootloader-id=yuchenos "
+            "--efi-directory=/mnt/yuchen-install/efi "
+            "--target=x86_64-efi",
+            "grub-mkconfig -o /mnt/yuchen-install/efi/EFI/yuchenos/grub.cfg",
         ]
     # BIOS
     return [
@@ -285,7 +284,7 @@ def _config_cmds(plan: InstallPlan) -> list[str]:
         cmds.append(f"chroot {mnt} useradd -m -s /bin/bash {plan.first_user}")
     # 开机进图形界面
     cmds.append(f"chroot {mnt} systemctl set-default graphical.target")
-    
+
     # LUKS recovery key 导出（若启用加密）
     if plan.encrypted and plan.recovery_key_path:
         cmds.append(
@@ -299,7 +298,7 @@ def _config_cmds(plan: InstallPlan) -> list[str]:
             f"base64 > {plan.recovery_key_path}"
         )
         cmds.append(f"chmod 600 {plan.recovery_key_path}")
-    
+
     return cmds
 
 
@@ -372,7 +371,6 @@ def execute(plan: InstallPlan, allow_write: bool = False) -> InstallPlan:
             plan.log.append(f"   [{f['severity']}] {f['summary']}")
             if f.get("detail"):
                 plan.log.append(f"       {f['detail']}")
-    import shlex
     for c in plan.actions:
         r = subprocess.run(c, shell=True, capture_output=True, text=True)
         plan.log.append(f"$ {c}\n  rc={r.returncode} "

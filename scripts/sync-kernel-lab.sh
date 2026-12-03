@@ -77,7 +77,7 @@ fi
 # 列出各课程目录
 COURSE_DIRS=()
 if [[ -d "$KERNLAB_REPO/courses" ]]; then
-    while read -r d; do
+    while IFS= read -r d; do
         COURSE_DIRS+=("$(basename "$d")")
     done < <(ls -1d "$KERNLAB_REPO/courses"/[0-9][0-9] 2>/dev/null | sort)
 fi

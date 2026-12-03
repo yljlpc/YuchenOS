@@ -33,13 +33,12 @@ real_install.py — YuchenOS 真写安装执行器（带护栏预检，默认 dr
 from __future__ import annotations
 
 import argparse
-import getpass
 import os
 import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from core import hardware, partitioning, install, wizard  # noqa: E402
+from core import hardware, install, partitioning
 
 
 # ---------------------------------------------------------------------------

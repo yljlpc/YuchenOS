@@ -6,8 +6,8 @@ tests/test_partitioning.py — 分区计划生成单元测试
 覆盖 wipe/hbsplit/custom 布局 + auto-swap + 护栏判定。
 所有测试使用合成磁盘对象，不依赖真实硬件。
 """
-import sys
 import os
+import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 

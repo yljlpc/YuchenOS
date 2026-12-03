@@ -27,7 +27,6 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from core import modaliascheck as M
 
-
 AM = M.AliasMatch("usb:v046DpC52Bd*dc*dsc*dp*ic03isc01ip02in*", "ftdi_sio")
 BUILTIN = M.AliasMatch("usb:v046DpC52Bd*dc*dsc*dp*ic03isc01ip02in*", "ftdi_sio")
 GOOD = "usb:v046DpC52Bd01dc*dsc*dp*ic03isc01ip02in*"

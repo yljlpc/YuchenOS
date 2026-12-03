@@ -35,11 +35,8 @@ from __future__ import annotations
 
 import argparse
 import os
-import re
 import sys
-from dataclasses import dataclass, field, asdict
-from typing import Iterable, List, Optional
-
+from dataclasses import asdict, dataclass, field
 
 # ---------------------------------------------------------------------------
 # 模块能力表 —— 全部取自 v6.12 源码事实
@@ -70,14 +67,14 @@ class LsmCheckReport:
     """LSM 配置检查报告。"""
     cmdline: str = ""
     active: str = ""                    # /sys/kernel/security/lsm 的 active 列表
-    active_parsed: List[str] = field(default_factory=list)
-    requested: List[str] = field(default_factory=list)   # lsm= 白名单
-    legacy_security: List[str] = field(default_factory=list)  # security= 旧参数
-    findings: List[dict] = field(default_factory=list)   # 逐条告警（含 severity）
+    active_parsed: list[str] = field(default_factory=list)
+    requested: list[str] = field(default_factory=list)   # lsm= 白名单
+    legacy_security: list[str] = field(default_factory=list)  # security= 旧参数
+    findings: list[dict] = field(default_factory=list)   # 逐条告警（含 severity）
     ok: bool = True
 
     @property
-    def severities(self) -> List[str]:
+    def severities(self) -> list[str]:
         return [f["severity"] for f in self.findings]
 
     def to_dict(self) -> dict:
@@ -102,7 +99,7 @@ def parse_cmdline(cmdline: str) -> dict:
 def read_active_sysfs(sysfs_path: str = "/sys/kernel/security/lsm") -> str:
     """读 /sys/kernel/security/lsm 的 active 列表（逗号分隔）。"""
     try:
-        with open(sysfs_path, "r") as fh:
+        with open(sysfs_path) as fh:
             return fh.read().strip()
     except OSError:
         return ""
@@ -151,8 +148,8 @@ def check(cmdline: str, active: str = "") -> LsmCheckReport:
         if name not in KNOWN_MODULES:
             _finding(rep, "unknown_name", "warning",
                     f"lsm= 白名单里的 {name} 不是已知模块",
-                    f"该名字会被静默丢弃（白名单是完整白名单，没列出的 MUTABLE 模块会被禁用）。"
-                    f"请核对拼写或确认目标内核是否编译了该模块。")
+                    "该名字会被静默丢弃（白名单是完整白名单，没列出的 MUTABLE 模块会被禁用）。"
+                    "请核对拼写或确认目标内核是否编译了该模块。")
 
     # 4) EXCLUSIVE 互斥：白名单里同时写了两个以上 EXCLUSIVE → 只有第一个生效
     excl = [n for n in requested if n in EXCLUSIVE]
@@ -193,9 +190,9 @@ def check(cmdline: str, active: str = "") -> LsmCheckReport:
     return rep
 
 
-def _split_list(values: list) -> List[str]:
+def _split_list(values: list) -> list[str]:
     """内核 lsm= / security= 的值是逗号分隔串，按逗号拆成模块名列表。"""
-    out: List[str] = []
+    out: list[str] = []
     for v in values:
         for part in v.split(","):
             part = part.strip()
@@ -204,9 +201,9 @@ def _split_list(values: list) -> List[str]:
     return out
 
 
-def _dedup(seq: List[str]) -> List[str]:
+def _dedup(seq: list[str]) -> list[str]:
     seen: set = set()
-    out: List[str] = []
+    out: list[str] = []
     for x in seq:
         x = x.strip()
         if x and x not in seen:
@@ -264,7 +261,7 @@ def _shell_contract(rep: LsmCheckReport) -> None:
     print(f"FINDINGS={kinds}")
 
 
-def main(argv: Optional[List[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description="LSM 安全配置静态检查（lsm= 白名单 / EXCLUSIVE 互斥 / permissive 陷阱）")
     ap.add_argument("cmdline", nargs="?", default="",

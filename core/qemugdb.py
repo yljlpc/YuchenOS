@@ -31,12 +31,10 @@ CLI：
 from __future__ import annotations
 
 import json
-import os
 import re
 import shutil
 import sys
-from dataclasses import dataclass, field, asdict
-from typing import List, Optional, Tuple
+from dataclasses import asdict, dataclass, field
 
 
 # ---------------------------------------------------------------------------
@@ -48,10 +46,10 @@ class GdbStubConfig:
     gdb_port: int = 1234
     stop_at_start: bool = True   # -S：首指令停，交给 gdb 控制
 
-    def qemu_args(self) -> List[str]:
+    def qemu_args(self) -> list[str]:
         # QEMU gdbstub 监听语法：-s 等价于 -gdb tcp::1234（**两个**冒号：
         # "tcp" + 协议分隔":" + 空host + port分隔":" + 端口）。写成三冒号会连不上。
-        args = [f"-gdb", f"tcp::{self.gdb_port}"]
+        args = ["-gdb", f"tcp::{self.gdb_port}"]
         if self.stop_at_start:
             args.append("-S")
         return args
@@ -70,7 +68,7 @@ class CrashDump:
     register_count: int = 0
     backtrace_depth: int = 0
     verdict: str = "NO_DATA"     # CAPTURED / NO_SYMBOLS / NO_DATA
-    evidence: List[str] = field(default_factory=list)
+    evidence: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -79,7 +77,7 @@ class CrashDump:
 def gdb_batch_commands(
     host: str = "localhost",
     port: int = 1234,
-    vmlinux: Optional[str] = None,
+    vmlinux: str | None = None,
     stop_count: int = 1,
     n_insns_disasm: int = 32,
 ) -> str:
@@ -95,7 +93,7 @@ def gdb_batch_commands(
         x/<n>i $pc                       （pc 周边反汇编）
       若没 trap 就正常退出（超时由外部 kill）
     """
-    lines: List[str] = []
+    lines: list[str] = []
     lines.append("set confirm off")
     lines.append("set pagination off")
     lines.append("set remotetimeout 5")
@@ -103,7 +101,7 @@ def gdb_batch_commands(
         lines.append(f"file {vmlinux}")
         lines.append(f"add-symbol-file {vmlinux}")
     lines.append(f"target remote {host}:{port}")
-    lines.append(f"continue")
+    lines.append("continue")
     # 内核 trap（ud2/#UD/异常）后 gdb 停下，抓现场
     lines.append("echo\n[QEMUGDB] stopped, dumping crash scene\\n")
     lines.append("info registers")
@@ -212,8 +210,8 @@ def probe_tools(qemu_candidate: str = "qemu-system-x86_64") -> ToolAvailability:
             r = subprocess.run([av.gdb_path, "--version"],
                                capture_output=True, text=True, timeout=5)
             for ln in r.stdout.splitlines():
-                if ln.startswith("GNU gdb") or "gdb" in ln.lower() and any(
-                        c.isdigit() for c in ln):
+                if ln.startswith("GNU gdb") or ("gdb" in ln.lower() and any(
+                        c.isdigit() for c in ln)):
                     av.gdb_version = ln.strip()
                     break
         except (OSError, subprocess.SubprocessError):
@@ -224,7 +222,7 @@ def probe_tools(qemu_candidate: str = "qemu-system-x86_64") -> ToolAvailability:
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
-def main(argv: Optional[List[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     import argparse
     ap = argparse.ArgumentParser(prog="python3 -m core.qemugdb",
                                  description="QEMU+GDB 早停点抓栈辅助（零依赖）")

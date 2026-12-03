@@ -21,7 +21,17 @@ import json
 import os
 import sys
 
-from core import hardware, wizard, peripheral, modaliascheck, colddata, irqdiag, shirudo, iso_packcheck
+from core import (
+    colddata,
+    hardware,
+    irqdiag,
+    iso_packcheck,
+    modaliascheck,
+    peripheral,
+    shirudo,
+    vuln_guard,
+    wizard,
+)
 
 
 def main() -> int:
@@ -59,6 +69,8 @@ def main() -> int:
                     help="配合 --shirudo：要检查的 rootfs 目录（空=检查当前运行系统）")
     ap.add_argument("--iso-packcheck", action="store_true",
                     help="只做 ISO 打包侧预检（xorriso 前估算载荷声明大小 vs 介质容量）后退出")
+    ap.add_argument("--vuln-check", action="store_true",
+                    help="只做内核安全漏洞防护体检（CVE-2026-98232 USB2Shell 等）后退出")
     ap.add_argument("--pack-tree", default="",
                     help="配合 --iso-packcheck：ISO 目录树根目录（xorriso 的输入树）")
     ap.add_argument("--pack-media", default="",
@@ -181,6 +193,24 @@ def main() -> int:
             print(iso_packcheck.format_report(rep))
         # 超容量 = 打包后会被截断 → 返回非 0（与 --peripherals 的 high 风险一致）
         return 0 if rep.verdict == "OK" else (1 if rep.is_over else 2)
+
+    # 内核安全漏洞防护体检（独立模式：检查 CVE-2026-98232 等已知漏洞）
+    if args.vuln_check:
+        rep = vuln_guard.assess()
+        if args.json:
+            print(json.dumps({
+                "cve": rep.cve_id,
+                "kernel": rep.kernel_version,
+                "verdict": rep.overall_verdict,
+                "severity": rep.severity,
+                "findings": [
+                    {"check": f.check_name, "verdict": f.verdict, "evidence": f.evidence}
+                    for f in rep.findings
+                ],
+            }, ensure_ascii=False, indent=2))
+        else:
+            print(vuln_guard.format_report(rep))
+        return 0 if rep.overall_verdict in ("CLEAN", "MITIGATED") else 1
 
     w = wizard.Wizard(
         target_disk=args.disk, disk_layout=args.layout,

@@ -64,8 +64,8 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Iterable, List, Optional
 
 
 # ---------------------------------------------------------------------------
@@ -171,7 +171,7 @@ def detect_libc(root: str = "") -> dict:
     # glibc：从 /lib/.gnu-ld.so.cfg 或 libc.so.6 的字符串读版本
     cfg = os.path.join(root, "lib/.gnu-ld.so.cfg")
     try:
-        with open(cfg, "r", encoding="utf-8", errors="replace") as f:
+        with open(cfg, encoding="utf-8", errors="replace") as f:
             content = f.read()
         m = re.search(r"(\d+\.\d+(?:\.\d+)?)\s*#\s*GNU C Library", content)
         if m:
@@ -239,7 +239,7 @@ _MUSL_HEADER_BLOCKER = Blocker(
 )
 
 
-def detect_musl_blockers(libc: dict, components: dict) -> List[Blocker]:
+def detect_musl_blockers(libc: dict, components: dict) -> list[Blocker]:
     """在 musl 环境下检出已知阻塞点。
 
     注意：**只报实际存在的阻塞点**，不照抄清单。
@@ -247,7 +247,7 @@ def detect_musl_blockers(libc: dict, components: dict) -> List[Blocker]:
     """
     if libc.get("kind") != "musl":
         return []
-    out: List[Blocker] = []
+    out: list[Blocker] = []
     # 有 compositor + libdrm → 原子提交路径会被走到
     if components.get("compositor") and components.get("libdrm"):
         out.append(_MUSL_ATOMIC_BLOCKER)
@@ -265,12 +265,12 @@ class WaylandProbe:
     root: str = "/"
     libc: dict = field(default_factory=dict)
     components: dict = field(default_factory=dict)   # key -> bool
-    missing_critical: List[str] = field(default_factory=list)
-    missing_optional: List[str] = field(default_factory=list)
-    blockers: List[Blocker] = field(default_factory=list)
-    evidence: List[tuple] = field(default_factory=list)
+    missing_critical: list[str] = field(default_factory=list)
+    missing_optional: list[str] = field(default_factory=list)
+    blockers: list[Blocker] = field(default_factory=list)
+    evidence: list[tuple] = field(default_factory=list)
     verdict: str = "UNKNOWN"
-    reasons: List[str] = field(default_factory=list)
+    reasons: list[str] = field(default_factory=list)
 
     @property
     def verdict_cn(self) -> str:
@@ -347,7 +347,7 @@ def probe(root: str = "/") -> WaylandProbe:
 # 渲染
 # ---------------------------------------------------------------------------
 def format_report(p: WaylandProbe) -> str:
-    L: List[str] = []
+    L: list[str] = []
     bar = "=" * 62
     L.append(bar)
     L.append(" Wayland 栈就绪度报告")
@@ -389,10 +389,9 @@ def format_report(p: WaylandProbe) -> str:
 # ---------------------------------------------------------------------------
 # CLI: python3 -m core.wayland [--root=/]
 # ---------------------------------------------------------------------------
-def main(argv: Optional[Iterable[str]] = None) -> int:
+def main(argv: Iterable[str] | None = None) -> int:
     import argparse
     import shlex
-    import sys
 
     ap = argparse.ArgumentParser(description="YuchenOS Wayland 栈就绪度探测")
     ap.add_argument("--root", default="/", help="系统根（默认 /，可指向目标 rootfs）")

@@ -1,0 +1,29 @@
+# YuchenOS 安装器 — 开发依赖与升级指南
+# =========================================
+#
+# 本文件定义项目使用的现代 Python 开发工具链版本。
+# 每周 CI（weekly-sync.yml）会自动升级这些包并报告变化。
+#
+# 本地安装:
+#   pip install --user -r requirements-dev.txt
+#
+# 手动升级所有工具:
+#   pip install --user --upgrade -r requirements-dev.txt
+#
+# 只升级个别工具:
+#   pip install --user --upgrade ruff mypy flake8 pylint
+
+# ── Lint & Format ──────────────────────────────────────────────
+ruff>=0.17.0          # 新一代 Rust 实现的 linter/formatter，替代 flake8+isort+black
+flake8>=7.0           # 传统风格检查（CI 兼容）
+pylint>=3.0           # 深度静态分析（CI 中仅对 top-level modules 运行）
+
+# ── Type Checking ───────────────────────────────────────────────
+mypy>=2.4.0           # 渐进式类型检查；PySide6/tkinter 在 pyproject.toml 中设置 ignore_missing_imports
+
+# ── Qt GUI 开发（可选，本地 GUI 冒烟测试用） ─────────────────────
+# PySide6>=6.12.0     # 生产环境已锁定在 6.12.1（系统包或 pip 安装）
+
+# ── 约束 ────────────────────────────────────────────────────────
+# 核心模块保持零外部依赖（仅标准库），以上工具链仅用于开发和 CI。
+# 安装介质上不允许安装任何第三方包。
