@@ -155,6 +155,59 @@ def test_swap_not_encrypted():
     print("✓ test_swap_not_encrypted passed")
 
 
+def test_build_plan_encrypted_propagates():
+    """build_plan(encrypted=True) 应透传到 InstallPlan.encrypted 并生成 cryptsetup 命令。"""
+    from core.install import build_plan
+    plan = build_plan(
+        target_root="/dev/sdb2",
+        target_efi="/dev/sdb1",
+        source_rootfs="/tmp/rootfs",
+        encrypted=True,
+        dry_run=True,
+    )
+    assert plan.encrypted is True
+    mkfs = _mkfs_cmds(plan)
+    assert any("cryptsetup luksFormat" in c for c in mkfs), \
+        f"build_plan(encrypted=True) 应生成 luksFormat，got: {mkfs}"
+    assert any("cryptsetup open" in c for c in mkfs), \
+        f"build_plan(encrypted=True) 应生成 cryptsetup open，got: {mkfs}"
+    print("✓ test_build_plan_encrypted_propagates passed")
+
+
+def test_crypttab_entry_generated():
+    """加密安装应在 _config_cmds 中生成 crypttab 条目和 update-initramfs。"""
+    plan = InstallPlan(
+        target_root="/dev/sdb2",
+        encrypted=True,
+        dry_run=True,
+    )
+    config = _config_cmds(plan)
+    crypttab_cmds = [c for c in config if "crypttab" in c]
+    assert len(crypttab_cmds) == 1, \
+        f"应有 1 条 crypttab 写入命令，got: {crypttab_cmds}"
+    assert "encrypted_root" in crypttab_cmds[0], \
+        f"crypttab 应包含 mapper 名 encrypted_root，got: {crypttab_cmds[0]}"
+    initramfs_cmds = [c for c in config if "update-initramfs" in c]
+    assert len(initramfs_cmds) == 1, \
+        f"应重建 initramfs，got: {initramfs_cmds}"
+    print("✓ test_crypttab_entry_generated passed")
+
+
+def test_plaintext_no_crypttab():
+    """明文安装不应生成 crypttab 条目。"""
+    plan = InstallPlan(
+        target_root="/dev/sdb2",
+        encrypted=False,
+        dry_run=True,
+    )
+    config = _config_cmds(plan)
+    assert not any("crypttab" in c for c in config), \
+        f"明文安装不应有 crypttab，got: {config}"
+    assert not any("update-initramfs" in c for c in config), \
+        f"明文安装不应重建 initramfs，got: {config}"
+    print("✓ test_plaintext_no_crypttab passed")
+
+
 if __name__ == "__main__":
     print("\n=== LUKS Plan Tests ===\n")
 
@@ -165,6 +218,9 @@ if __name__ == "__main__":
         test_recovery_key_export,
         test_btrfs_with_luks,
         test_swap_not_encrypted,
+        test_build_plan_encrypted_propagates,
+        test_crypttab_entry_generated,
+        test_plaintext_no_crypttab,
     ]
 
     failed = []

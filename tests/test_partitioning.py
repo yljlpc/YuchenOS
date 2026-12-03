@@ -224,6 +224,83 @@ def test_save_and_load_plan():
     print("✓ test_save_and_load_plan passed")
 
 
+# ---------------------------------------------------------------------------
+# LUKS 加密接线测试（#97）
+# ---------------------------------------------------------------------------
+
+def test_make_plan_encrypted_wipe():
+    """encrypted=True 时 wipe 计划的根分区 fs 应为空（cryptsetup 接管）。"""
+    disk = _make_free_disk()
+    plan = partitioning.make_plan(disk.name, [disk], layout="wipe", encrypted=True)
+    assert plan.encrypted is True
+    root_actions = [a for a in plan.actions
+                    if a["op"] == "mkpart" and a.get("label") == "root"]
+    assert len(root_actions) == 1, f"wipe 应有 1 个 root mkpart: {plan.actions}"
+    assert root_actions[0]["fs"] == "", \
+        f"加密模式下 root 分区 fs 应为空（cryptsetup 接管），got: {root_actions[0]['fs']}"
+    print("✓ test_make_plan_encrypted_wipe passed")
+
+
+def test_make_plan_encrypted_hbsplit():
+    """encrypted=True 时 hbsplit 计划的根分区 fs 应为空，home 仍用 root_fs。"""
+    disk = _make_free_disk(size_gb=500)
+    plan = partitioning.make_plan(disk.name, [disk], layout="hbsplit",
+                                  home_pct=60, swap_size="4G", encrypted=True)
+    assert plan.encrypted is True
+    root_actions = [a for a in plan.actions
+                    if a["op"] == "mkpart" and a.get("label") == "root"]
+    home_actions = [a for a in plan.actions
+                    if a["op"] == "mkpart" and a.get("label") == "home"]
+    assert len(root_actions) == 1
+    assert root_actions[0]["fs"] == "", \
+        f"加密模式下 root 分区 fs 应为空，got: {root_actions[0]['fs']}"
+    assert len(home_actions) == 1
+    assert home_actions[0]["fs"] == "ext4", \
+        f"home 分区仍应使用 root_fs，got: {home_actions[0]['fs']}"
+    print("✓ test_make_plan_encrypted_hbsplit passed")
+
+
+def test_make_plan_plaintext_unchanged():
+    """encrypted=False（默认）时根分区 fs 保持 root_fs 不变。"""
+    disk = _make_free_disk()
+    plan = partitioning.make_plan(disk.name, [disk], layout="wipe", root_fs="btrfs")
+    assert plan.encrypted is False
+    root_actions = [a for a in plan.actions
+                    if a["op"] == "mkpart" and a.get("label") == "root"]
+    assert len(root_actions) == 1
+    assert root_actions[0]["fs"] == "btrfs", \
+        f"明文模式 root 应保持 root_fs，got: {root_actions[0]['fs']}"
+    print("✓ test_make_plan_plaintext_unchanged passed")
+
+
+def test_to_parted_commands_encrypted_root_no_fs():
+    """加密计划翻译 parted 命令时，root 不带 fs 类型参数。"""
+    disk = _make_free_disk()
+    plan = partitioning.make_plan(disk.name, [disk], layout="wipe", encrypted=True)
+    cmds = partitioning.to_parted_commands(plan)
+    root_cmd = next((c for c in cmds if "root" in c), "")
+    assert "ext4" not in root_cmd, \
+        f"加密 root parted 命令不应含 fs 类型，got: {root_cmd}"
+    assert "mkpart" in root_cmd, f"应有 mkpart 命令，got: {root_cmd}"
+    # EFI 仍应带 efi 类型
+    efi_cmd = next((c for c in cmds if "EFI" in c or "efi" in c), "")
+    assert "efi" in efi_cmd, f"EFI 分区仍应带 efi 类型，got: {efi_cmd}"
+    print("✓ test_to_parted_commands_encrypted_root_no_fs passed")
+
+
+def test_encrypted_plan_to_dict():
+    """加密计划的 to_dict 应包含 encrypted=True。"""
+    import json
+    disk = _make_free_disk()
+    plan = partitioning.make_plan(disk.name, [disk], layout="wipe", encrypted=True)
+    d = plan.to_dict()
+    assert d["encrypted"] is True
+    json_str = json.dumps(d, ensure_ascii=False)
+    recovered = json.loads(json_str)
+    assert recovered["encrypted"] is True
+    print("✓ test_encrypted_plan_to_dict passed")
+
+
 def main():
     print("=" * 60)
     print("YuchenOS Partitioning Module Tests")
@@ -243,6 +320,11 @@ def main():
         test_autoswap_scaling_small_disk,
         test_partition_plan_to_dict,
         test_save_and_load_plan,
+        test_make_plan_encrypted_wipe,
+        test_make_plan_encrypted_hbsplit,
+        test_make_plan_plaintext_unchanged,
+        test_to_parted_commands_encrypted_root_no_fs,
+        test_encrypted_plan_to_dict,
     ]
     failed = []
     for t in tests:

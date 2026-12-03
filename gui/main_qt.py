@@ -269,6 +269,12 @@ class YuchenInstallerQt(QMainWindow):
         hm_card.add_widget(self.home_v)
         self.body_layout.addWidget(hm_card)
 
+        luks_card = LingmoCard("磁盘加密")
+        self.luks_v = QCheckBox("启用 LUKS2 全盘加密（仅加密根分区，需输入密码解锁）")
+        self.luks_v.setChecked(self.w.use_luks)
+        luks_card.add_widget(self.luks_v)
+        self.body_layout.addWidget(luks_card)
+
     def _page_peripheral(self):
         advices = self.w.scan_peripherals()
         s = peripheral.summary(advices)
@@ -385,6 +391,7 @@ class YuchenInstallerQt(QMainWindow):
             f"首个用户：{rep.get('first_user', '')}",
             f"根文件系统：{rep.get('root_fs', '')}",
             f"Swap：{rep.get('swap_size', 'auto')}",
+            f"磁盘加密：{'LUKS2' if rep.get('use_luks') else '无'}",
             f"写盘：{'是' if self.allow_write else '否（dry-run）'}",
         ]
         done_card = LingmoCard("安装汇总")
@@ -519,6 +526,8 @@ class YuchenInstallerQt(QMainWindow):
             w.swap_size = self.swap_v.currentText()
         if hasattr(self, "home_v"):
             w.home_pct = self.home_v.value()
+        if hasattr(self, "luks_v"):
+            w.use_luks = self.luks_v.isChecked()
         if hasattr(self, "layout_v"):
             w.disk_layout = self.layout_v.currentText()
 

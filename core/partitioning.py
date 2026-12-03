@@ -40,6 +40,7 @@ class PartitionPlan:
     root_fs: str = "ext4"       # ext4 | btrfs
     swap_size: str = ""         # "0" | "auto" | "2G" | "4G" | "8G" | "<N>G"
     home_pct: int = 70          # hbsplit 模式下根分区百分比（剩给 home）
+    encrypted: bool = False      # 启用 LUKS2 全盘加密（仅加密根分区）
     # 执行相关
     dry_run: bool = True
     log: list = field(default_factory=list)
@@ -77,7 +78,8 @@ def _guard(disk: hardware.Disk) -> str | None:
 def make_plan(disk_name: str, disks: list[hardware.Disk],
               layout: str = "wipe", dry_run: bool = True,
               efi: bool = True, root_fs: str = "ext4",
-              swap_size: str = "", home_pct: int = 70) -> PartitionPlan:
+              swap_size: str = "", home_pct: int = 70,
+              encrypted: bool = False) -> PartitionPlan:
     """为目标盘生成分区计划（不执行）。
 
     参数：
@@ -87,6 +89,7 @@ def make_plan(disk_name: str, disks: list[hardware.Disk],
         root_fs    "/" 的分区文件系统，ext4 或 btrfs
         swap_size  "0"(无), "auto"(按内存自动), "<N>G"(固定大小)
         home_pct   hbsplit 模式下根分区占可用空间的百分比（不含 EFI/Swap）
+        encrypted  启用 LUKS2 全盘加密（仅加密根分区，EFI/swap 不加密）
     """
     d = next((x for x in disks if x.name == disk_name), None)
     if d is None:
@@ -98,7 +101,7 @@ def make_plan(disk_name: str, disks: list[hardware.Disk],
     plan = PartitionPlan(
         disk=disk_name, layout=layout, efi=efi,
         root_fs=root_fs, swap_size=swap_size,
-        home_pct=home_pct, dry_run=dry_run,
+        home_pct=home_pct, encrypted=encrypted, dry_run=dry_run,
     )
 
     if layout == "wipe":
@@ -157,6 +160,8 @@ def _build_wipe(plan: PartitionPlan, disk_name: str, disk_bytes: int = 0) -> Non
     plan.actions.append({"op": "wipe", "disk": disk_name})
     next_idx = _add_efi_action(plan, disk_name)
 
+    # 加密模式下根分区不设 fs 类型——cryptsetup 在 install 阶段接管
+    root_fs_type = "" if plan.encrypted else plan.root_fs
     # 可选 swap
     swap_end = _parse_swap(plan.swap_size, disk_bytes)
     root_start = f"{plan.efi_size_mb + 1}M"
@@ -166,7 +171,7 @@ def _build_wipe(plan: PartitionPlan, disk_name: str, disk_bytes: int = 0) -> Non
         # parted 不支持相对位置，用简单策略：swap 占最后 X G，其余给 root
         swap_gb = int(swap_end[:-1])
         plan.actions.append({
-            "op": "mkpart", "label": "root", "fs": plan.root_fs,
+            "op": "mkpart", "label": "root", "fs": root_fs_type,
             "start": root_start, "end": f"-{swap_gb}G", "mount": "/",
         })
         plan.mount_table[f"{disk_name}{next_idx}"] = "/"
@@ -177,7 +182,7 @@ def _build_wipe(plan: PartitionPlan, disk_name: str, disk_bytes: int = 0) -> Non
         plan.mount_table[f"{disk_name}{next_idx + 1}"] = "[SWAP]"
     else:
         plan.actions.append({
-            "op": "mkpart", "label": "root", "fs": plan.root_fs,
+            "op": "mkpart", "label": "root", "fs": root_fs_type,
             "start": root_start, "end": "100%", "mount": "/",
         })
         plan.mount_table[f"{disk_name}{next_idx}"] = "/"
@@ -194,13 +199,15 @@ def _build_hbsplit(plan: PartitionPlan, disk_name: str, disk_bytes: int = 0) -> 
 
     pct = max(10, min(90, plan.home_pct))
     root_end_spec = f"{pct}%"
+    # 加密模式下 root 不设 fs 类型（cryptsetup 接管），home 仍用 root_fs
+    root_fs_type = "" if plan.encrypted else plan.root_fs
 
     # 无 swap：EFI | root(1..pct%) | home(pct%..100%)
     swap_end = _parse_swap(plan.swap_size, disk_bytes)
     if not swap_end:
         # 简单布局：root 占前 pct%，home 占后 (100-pct)%
         plan.actions.append({
-            "op": "mkpart", "label": "root", "fs": plan.root_fs,
+            "op": "mkpart", "label": "root", "fs": root_fs_type,
             "start": f"{plan.efi_size_mb + 1}M", "end": root_end_spec, "mount": "/",
         })
         plan.mount_table[f"{disk_name}{next_idx}"] = "/"
@@ -220,7 +227,7 @@ def _build_hbsplit(plan: PartitionPlan, disk_name: str, disk_bytes: int = 0) -> 
     # 简化策略：swap 固定放末尾 swap_gb G，home 从 effective_root_pct% 到 -swap_gb G
     # 如果分区太小（home < 1GB），降级为无 home 布局
     plan.actions.append({
-        "op": "mkpart", "label": "root", "fs": plan.root_fs,
+        "op": "mkpart", "label": "root", "fs": root_fs_type,
         "start": f"{plan.efi_size_mb + 1}M", "end": home_start_spec, "mount": "/",
     })
     plan.mount_table[f"{disk_name}{next_idx}"] = "/"
@@ -247,8 +254,12 @@ def to_parted_commands(plan: PartitionPlan) -> list[str]:
             # parted mklabel 即清整表
         elif op == "mkpart":
             cmd = f"mkpart {a.get('label','')}"
-            if a.get("fs") == "fat32":
+            fs = a.get("fs", "")
+            if fs == "fat32":
                 cmd += " efi"
+            elif fs:
+                # 非空 fs 类型才传给 parted（加密模式下 root 的 fs 为空）
+                cmd += f" {fs}"
             cmd += f" {a['start']} {a['end']}"
             cmds.append(f"{dev}: {cmd.strip()}")
         else:

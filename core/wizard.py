@@ -42,6 +42,7 @@ class Wizard:
     root_fs: str = "ext4"          # ext4 | btrfs
     swap_size: str = "auto"        # 0 | auto | <N>G
     home_pct: int = 70            # hbsplit 模式下根分区百分比
+    use_luks: bool = False         # 启用 LUKS2 全盘加密
     # 运行时
     disks: list = field(default_factory=list)
     plan: partitioning.PartitionPlan | None = None
@@ -143,6 +144,7 @@ class Wizard:
                 layout=self.disk_layout, dry_run=not self.allow_write,
                 efi=self.use_efi, root_fs=self.root_fs,
                 swap_size=self.swap_size, home_pct=self.home_pct,
+                encrypted=self.use_luks,
             )
         except (PermissionError, ValueError) as e:
             self.errors.append(str(e))
@@ -166,7 +168,7 @@ class Wizard:
             target_root=root_dev, target_efi=efi_dev, target_swap=swap_dev,
             source_rootfs=self.source_rootfs, boot_mode=self.boot_mode,
             first_user=self.first_user, dry_run=not self.allow_write,
-            root_fs=self.root_fs,
+            root_fs=self.root_fs, encrypted=self.use_luks,
         )
         install.execute(self.ip, allow_write=self.allow_write)
         self.stage = "DONE"
@@ -184,6 +186,7 @@ class Wizard:
             "allow_write": self.allow_write,
             "root_fs": self.root_fs,
             "swap_size": self.swap_size,
+            "use_luks": self.use_luks,
             "errors": self.errors,
             "partition_log": self.plan.log if self.plan else [],
             "install_report": rep,

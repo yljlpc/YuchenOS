@@ -301,6 +301,16 @@ def _config_cmds(plan: InstallPlan) -> list[str]:
         )
         cmds.append(f"chmod 600 {plan.recovery_key_path}")
 
+    # crypttab 条目：开机自动解锁 LUKS 分区
+    if plan.encrypted and plan.target_root:
+        cmds.append(
+            f"# 写入 crypttab 使 initramfs 能在开机时自动解锁\n"
+            f"echo '{plan.target_root} encrypted_root none luks' "
+            f">> {mnt}/etc/crypttab"
+        )
+        # 重建 initramfs 以纳入 crypttab
+        cmds.append(f"chroot {mnt} update-initramfs -u")
+
     return cmds
 
 
@@ -308,7 +318,8 @@ def build_plan(target_root: str, target_efi: str = "",
                target_swap: str = "", source_rootfs: str = "",
                boot_mode: str = "uefi", first_user: str = "",
                dry_run: bool = True, root_fs: str = "ext4",
-               target_rootfs_dir: str = "") -> InstallPlan:
+               target_rootfs_dir: str = "",
+               encrypted: bool = False) -> InstallPlan:
     """Build InstallPlan from target paths and source rootfs.
 
 Runs ABI preflight (libcabi) and Wayland/musl readiness check before writing commands.
@@ -318,6 +329,7 @@ dry_run=True returns command list without executing; allow_write=False prevents 
         target_root=target_root, target_efi=target_efi, target_swap=target_swap,
         source_rootfs=source_rootfs, boot_mode=boot_mode,
         first_user=first_user, root_fs=root_fs, dry_run=dry_run,
+        encrypted=encrypted,
     )
     # 写盘前的双预检 —— 这是拦住「装完才炸」的唯一时机
     if source_rootfs:
