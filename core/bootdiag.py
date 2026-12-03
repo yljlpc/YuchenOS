@@ -262,15 +262,19 @@ FAILURE_RULES: tuple = (
         "单核被同一执行流占住超阈值（默认 10-20s，kernel.watchdog_thresh），"
         "但中断仍开启 —— 系统通常还能 SSH，只是卡顿/超时。"
         "单条偶发多为长操作结束自行恢复，先观察频次；同核或同类线程反复密集出现才需排查。"
-        "六类常见成因：①内核态死循环/驱动 bug（看紧随的 Call Trace 指向哪个驱动函数）"
-        "②临界区过大持自旋锁做重活 ③软中断/收包风暴（NET_RX 集中在单核）"
-        "④内存回收抖动（kswapd/kcompactd 高压）⑤网卡/光模块硬件异常"
-        "（链路反复 up/down + 海量 RX dropped）⑥虚拟化 steal time 高"
-        "（先看 mpstat 的 %steal 再怀疑 guest 内核）。"
-        "排查顺序：Call Trace → CPU/steal 分布 → /proc/softirqs → "
+        "六类常见成因：①内核态死循环/驱动 bug（Call Trace 指向驱动函数）"
+        "②临界区过大持自旋锁做重活（Call Trace 命中 native_queued_spin_lock_slowpath = 多核抢一把锁）"
+        "③软中断/收包风暴（NET_RX 集中在单核）"
+        "④内存回收抖动（kswapd/kcompactd 高压）或 cgroup 内存超限触发 stop_machine 死锁"
+        "⑤网卡/光模块硬件异常（链路反复 up/down + 海量 RX dropped）"
+        "⑥虚拟化 steal time 高（先看 mpstat 的 %steal 再怀疑 guest 内核）"
+        "⑦idle 循环异常（swapper 线程被占 → 过热/固件/BIOS C-State 漂移）"
+        "排查顺序：Call Trace 栈帧模式 → CPU/steal 分布 → /proc/softirqs → "
         "ethtool 丢包计数 → 同集群正常机对照（量级差异比绝对值更有效）。"
-        "调大 watchdog_thresh 或设 softlockup_panic=1 只是调节报警行为，"
-        "不是修复手段。",
+        "三大误区：①调参消音（watchdog_thresh/hung_task_timeout 互不影响，调参只是让日志消失不是修复）"
+        "②kill D 状态进程（信号送不进去，等条件消失或重启才行）"
+        "③hung_task_panic=1 一开了之（NFS 抖动变重启事故）"
+        "调大 watchdog_thresh 或设 softlockup_panic=1 只是调节报警行为，不是修复手段。",
     ),
     FailureRule(
         "HARD_LOCKUP",
@@ -554,13 +558,20 @@ def parse_call_trace(lines: list[str], start: int, max_frames: int = 8) -> list[
 #   INFO: task kworker/0:1:123 blocked for more than 120 seconds.
 # 字段：进程名（含 kthread 后缀）、阻塞时长（秒）
 #
-# 六类成因自动推断（按线程名关键词匹配）：
+# 六类成因自动推断（按线程名 + Call Trace 栈帧模式匹配）：
 #   kswapd/kcompactd → ④ 内存回收抖动
 #   migration         → ① 内核态死循环 或 ⑥ 虚拟化 steal
 #   eth/enp/bond/NET_RX → ③ 软中断/收包风暴 或 ⑤ 网卡硬件
 #   msgr-worker/ceph   → ⑤ 网卡/光模块硬件异常
 #   kworker           → ① 内核态死循环/驱动 bug
+#   swapper           → idle 循环异常（过热/固件/BIOS C-State）
 #   其他              → 需人工排查
+#
+# Call Trace 栈帧模式（来自开源系统修复经验）：
+#   native_queued_spin_lock_slowpath → ② 多核抢一把自旋锁（spinlock contention）
+#   _raw_spin_lock                  → ② 同上
+#   stop_machine                    → ④ cgroup 内存超限触发 stop_machine 死锁
+#   __schedule / schedule           → 调度器自身问题
 
 _RE_SOFT_LOCKUP = re.compile(
     r"CPU#(\d+)\s+stuck\s+for\s+(\d+)s!\s*\[([^\]]+):(\d+)\]"
@@ -569,14 +580,38 @@ _RE_HUNG_TASK = re.compile(
     r"INFO:\s+task\s+(\S+)\s+blocked\s+for\s+more\s+than\s+(\d+)\s+seconds"
 )
 
+# Call Trace 栈帧中的关键函数名 → 成因推断
+_RE_SPINLOCK_FRAME = re.compile(
+    r"native_queued_spin_lock_slowpath|_raw_spin_lock|"
+    r"queued_spin_lock_slowpath"
+)
+_RE_STOP_MACHINE = re.compile(r"stop_machine")
+_RE_SCHEDULE = re.compile(r"__schedule\b|schedule\(")
 
-def _triage_lockup(thread_name: str) -> str:
-    """按在场线程名推断六类成因（萃取自专辑第 4 篇）。
+
+def _triage_lockup(thread_name: str, call_trace: str = "") -> str:
+    """按在场线程名 + Call Trace 栈帧推断六类成因。
 
     线程名只是「在场者」，不代表肇事方 —— 但它能把排查方向收窄一半：
     看到 kswapd 就不必查网卡，看到 msgr-worker 就不必查内存回收。
+
+    Call Trace 栈帧提供第二层信号：
+    - native_queued_spin_lock_slowpath → 多核抢一把自旋锁（成因②）
+    - stop_machine → cgroup 内存超限触发（成因④变体）
+    - __schedule → 调度器自身问题
     """
     t = thread_name.lower()
+    ct = call_trace.lower()
+
+    # Call Trace 优先：栈帧比线程名更直接指向根因
+    if _RE_SPINLOCK_FRAME.search(ct):
+        return "②多核抢一把自旋锁（spinlock contention，Call Trace 命中 native_queued_spin_lock_slowpath）"
+    if _RE_STOP_MACHINE.search(ct):
+        return "④cgroup 内存超限触发 stop_machine 死锁（migration/X 线程被钉住）"
+    if _RE_SCHEDULE.search(ct):
+        return "①内核态死循环/调度器异常（Call Trace 命中 __schedule）"
+
+    # 线程名推断
     if "kswapd" in t or "kcompactd" in t:
         return "④内存回收抖动（kswapd/kcompactd 高压占核）"
     if "migration" in t:
@@ -587,11 +622,18 @@ def _triage_lockup(thread_name: str) -> str:
         return "⑤网卡/光模块硬件异常（异常收包路径占核）"
     if "kworker" in t:
         return "①内核态死循环/驱动 bug（看 Call Trace 指向哪个驱动函数）"
+    if "swapper" in t:
+        return "idle 循环异常（过热/固件/BIOS C-State 漂移导致 watchdog 计时失准）"
     return "需人工排查：线程名未命中已知模式，看 Call Trace 与 /proc/softirqs"
 
 
 def _quantify_lockup(lines: list[str], evidence: list[tuple]) -> tuple:
     """从锁死行解出 CPU/时长/线程/PID，提取 Call Trace，推断成因。
+
+    融入开源系统修复经验（devopsaitoolkit / php.cn / fudengji.cn）：
+    - Call Trace 栈帧模式优先于线程名（native_queued_spin_lock_slowpath → ②）
+    - Tainted 标志检测（out-of-tree 模块加载）
+    - 三大误区提醒（调参消音 / kill D 进程 / panic 一开了之）
 
     返回 (量化描述, 补充证据行)。
     """
@@ -606,15 +648,25 @@ def _quantify_lockup(lines: list[str], evidence: list[tuple]) -> tuple:
             thread = m.group(3)
             pid = m.group(4)
             detail_parts.append(f"CPU#{cpu} 卡住 {secs}s，线程 {thread}[{pid}]")
-            triage = _triage_lockup(thread)
-            detail_parts.append(f"推断成因：{triage}")
-            # Call Trace：soft lockup 后通常跟着栈帧
+            # 先提取完整 Call Trace 文本（用于栈帧模式匹配）
             frames = parse_call_trace(lines, n)
+            ct_text = " ".join(f[0] for f in frames) if frames else ""
+            # 成因推断：Call Trace 栈帧优先，线程名兜底
+            triage = _triage_lockup(thread, call_trace=ct_text)
+            detail_parts.append(f"推断成因：{triage}")
             if frames:
                 top = frames[0]
                 detail_parts.append(
                     f"Call Trace 首帧：{top[0]}+{top[1]}/{top[2] or '?'}"
                 )
+            # Tainted 标志：out-of-tree/proprietary 模块加载
+            # Tainted 行通常在 soft lockup 行之后 1-3 行
+            tainted_found = "Tainted:" in text or any(
+                "Tainted:" in lines[i]
+                for i in range(max(0, n - 3), min(len(lines), n + 5))
+            )
+            if tainted_found:
+                detail_parts.append("⚠ Tainted 标志：加载了 out-of-tree/proprietary 模块")
             continue
         # hung task 行
         m = _RE_HUNG_TASK.search(text)
@@ -624,6 +676,12 @@ def _quantify_lockup(lines: list[str], evidence: list[tuple]) -> tuple:
             detail_parts.append(f"进程 {task} 阻塞 {secs}s")
             detail_parts.append("排查：IO await 爆表→磁盘问题；等锁→查持锁方")
             continue
+    # 三大误区提醒（来自开源系统修复经验）
+    detail_parts.append(
+        "三大误区：①调参消音（watchdog_thresh/hung_task_timeout 互不影响，"
+        "调参只是让日志消失不是修复）②kill D 状态进程（信号送不进去，"
+        "等条件消失或重启才行）③hung_task_panic=1 一开了之（NFS 抖动变重启事故）"
+    )
     detail = " | ".join(detail_parts) if detail_parts else ""
     # 收集 Call Trace 行作为补充证据
     extra_evidence: list[tuple] = []

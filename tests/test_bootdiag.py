@@ -312,7 +312,7 @@ def test_lockup_quantify():
 
 
 def test_lockup_triage():
-    """六类成因自动推断：不同线程名命中不同成因。"""
+    """六类成因自动推断：不同线程名+Call Trace命中不同成因。"""
     cases = [
         ("kswapd", "④"),
         ("kcompactd", "④"),
@@ -325,6 +325,30 @@ def test_lockup_triage():
         d = next(x for x in rep.diagnoses if x.category == "SOFT_LOCKUP")
         assert expected in d.detail, f"线程 {thread} 应推断 {expected}，实际：{d.detail}"
     print("[4c] ✓ 六类成因自动推断：kswapd→④ / migration→① / msgr→⑤ / kworker→①")
+
+
+def test_lockup_calltrace_triage():
+    """Call Trace 栈帧模式优先于线程名（融入开源系统修复经验）。
+
+    native_queued_spin_lock_slowpath → ② spinlock contention
+    stop_machine → ④ cgroup 内存超限
+    __schedule → ① 调度器异常
+    """
+    # ② spinlock contention：线程名是 kworker，但 Call Trace 命中自旋锁
+    rep = _diag("\n".join([
+        "[   30.000000] NMI watchdog: BUG: soft lockup - CPU#3 stuck for 23s! [kworker/3:1:412]",
+        "[   30.001000] Modules linked in: nf_conntrack",
+        "[   30.002000] CPU: 3 PID: 412 Comm: kworker/3:1 Tainted: G O",
+        "[   30.003000] Call Trace:",
+        "[   30.004000]  native_queued_spin_lock_slowpath+0x1a0/0x1e0",
+        "[   30.005000]  _raw_spin_lock+0x1c/0x30",
+    ]))
+    d = next(x for x in rep.diagnoses if x.category == "SOFT_LOCKUP")
+    assert "②" in d.detail, f"Call Trace 命中 spinlock 应推断 ②，实际：{d.detail}"
+    assert "Tainted" in d.detail, f"应检测 Tainted 标志，实际：{d.detail}"
+    assert "native_queued_spin_lock_slowpath" in d.detail, \
+        f"应提取 Call Trace 首帧，实际：{d.detail}"
+    print("[4d] ✓ Call Trace 栈帧模式：spinlock→② + Tainted 检测")
 
 
 def test_panic():
@@ -585,6 +609,7 @@ if __name__ == "__main__":
     test_starvation()
     test_lockup_quantify()
     test_lockup_triage()
+    test_lockup_calltrace_triage()
     test_panic()
     test_stage_stall()
     test_switch_root_not_false_stall()
