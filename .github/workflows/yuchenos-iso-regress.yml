@@ -471,6 +471,14 @@ jobs:
           set -o pipefail
           QT_QPA_PLATFORM=offscreen python3 tests/test_components_smoke.py 2>&1 | tee /tmp/st_components_smoke.log
 
+      - name: "Self-test: Wallpaper processor (Pillow, skip if unavailable)"
+        id: st_wallpaper_proc
+        continue-on-error: true
+        working-directory: repo
+        run: |
+          set -o pipefail
+          python3 tests/test_wallpaper_processor.py 2>&1 | tee /tmp/st_wallpaper_proc.log
+
       - name: "Self-test: Kernel auto-sync monitor"
         id: st_kernel_sync
         continue-on-error: true
