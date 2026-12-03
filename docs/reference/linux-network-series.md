@@ -2228,3 +2228,126 @@ static int ov13850_start_streaming(struct ov_camera_module *cam_mod) {
 | mutex 保护寄存器写 | `core/partitioning.py` execute 锁 | 共享寄存器并发写保护 |
 | sensor 产数据 / ISP 处理 | `core/bootdiag.py` 分层诊断 | 数据生产与处理分层解耦 |
 | standby/streaming 状态位 | `core/shirudo.py` 就绪度状态 | 单一寄存器位切换工作模式 |
+
+---
+
+## 35. /proc/meminfo 内存占用分析（来源：嵌入式软件开发交流）
+
+### 核心字段速查
+
+| 字段 | 含义 | 诊断用途 |
+|------|------|---------|
+| MemTotal | 物理内存总量 | 基数 |
+| MemFree | 完全空闲页 | **不等于可用**——还要减不可回收缓存 |
+| MemAvailable | 估算可分配内存 | **比 MemFree 更准**（内核估算了可回收缓存） |
+| Buffers | 块设备缓冲 | 可回收 |
+| Cached | 文件页缓存（减 swapcache/bufferram） | 可回收 |
+| SwapCached | 曾被 swap 出又 swap 回的文件页 | swap 抖动信号 |
+| Active(anon/file) | 活跃匿名页 / 活跃文件页 | 热数据 |
+| Inactive(anon/file) | 非活跃页 | **回收候选池** |
+| AnonPages | 匿名映射（进程堆栈等） | 进程实际占用 |
+| Mapped | 文件映射页 | — |
+| Shmem | tmpfs/共享内存 | tmpfs 占用 |
+| Slab | 内核 slab 占用 | 内核态内存 |
+| SReclaimable | **可回收** slab | dmesg/内核缓存 |
+| SUnreclaim | 不可回收 slab | 内核结构（常驻） |
+| SwapTotal / SwapFree | swap 总量/空闲 | swap 使用率 |
+| Dirty / Writeback | 待写回 / 正在写回 | 写压力 |
+| KernelStack | 内核栈 | 进程数 × 栈大小 |
+| PageTables | 页表 | 大内存进程多时膨胀 |
+| Committed_AS / CommitLimit | 已承诺 / 承诺上限 | overcommit 水位 |
+| AnonHugePages | 透明大页匿名段 | THP 生效量 |
+
+### 关键源码（fs/proc/meminfo.c）
+
+```c
+cached = global_node_page_state(NR_FILE_PAGES)
+       - total_swapcache_pages() - i.bufferram;   // Cached = 文件页 - swapcache - buffers
+available = si_mem_available();                   // MemAvailable 是估算值
+pages[lru] = global_node_page_state(NR_LRU_BASE + lru);  // LRU 链表统计
+```
+
+### 分析要点
+
+1. **MemFree 高 ≠ 内存够用**——要看 MemAvailable（内核会把可回收缓存算进去）
+2. **Cached 高不是坏事**——文件缓存可随时回收，是"借来"的内存
+3. **SwapCached 持续增长** → swap 抖动（频繁换入换出）
+4. **SReclaimable 增长** → dmesg/内核日志缓存堆积，可回收
+5. **AnonHugePages 增长** → THP 在生效，关注碎片影响
+6. **PageTables 异常大** → 进程数或地址空间碎片化
+
+### 与 YuchenOS 的关联
+
+| meminfo 知识点 | 项目融入 | 说明 |
+|--------------|---------|------|
+| MemAvailable 估算可用 | `core/bootdiag.py` 启动资源判定 | 可用资源 ≠ 空闲资源，要算可回收部分 |
+| LRU 活跃/非活跃分级 | `core/colddata.py` 冷数据探测 | 活跃/非活跃分级 ↔ 冷热数据分级 |
+| SReclaimable 可回收 slab | `core/auto_update.py` 缓存清理 | 可回收部分统一清理 |
+| SwapCached 抖动信号 | `core/bootdiag.py` soft lockup 成因④ | swap 抖动是内存回收抖动的直接证据 |
+| Dirty/Writeback 写压力 | `core/install.py` 写入等待 | 写回队列深度决定等待策略 |
+| 源码字段可推导 | `core/payloadcheck.py` struct 解析 | 从源码理解字段语义 ↔ 从 superblock 理解结构 |
+
+---
+
+## 36. I/O 内存与 MMIO 访问（来源：一口吃懂硬件）
+
+### 两种编址方式
+
+| 方式 | 地址空间 | 代表平台 |
+|------|---------|---------|
+| **统一编址（MMIO）** | 内存与外设同一地址空间 | ARM、MIPS |
+| **独立编址（I/O 端口）** | 内存与外设分开 | x86 |
+
+MMIO（Memory-Mapped I/O）即"I/O 内存"：外设寄存器映射进内存地址空间，用普通内存读写指令访问。
+
+### 四步访问流程
+
+```
+1. request_mem_region(start, n, name)   // 申请 IO 内存资源（标记占用）
+2. ioremap(phys_addr, size)            // 物理地址 → 虚拟地址映射
+3. readb/readw/readl / writeb/writew/writel  // 访问寄存器
+4. iounmap() + release_mem_region()    // 解除映射 + 释放资源
+```
+
+### API
+
+| 函数 | 作用 |
+|------|------|
+| `request_mem_region(start, n, name)` | 申请 IO 内存区域（防冲突标记） |
+| `devm_request_mem_region(dev, start, n, name)` | devres 版本（自动释放） |
+| `ioremap(phys_addr, size)` | 物理 → 虚拟映射 |
+| `devm_ioremap(dev, offset, size)` | devres 版本 |
+| `devm_ioremap_resource(dev, res)` | **申请+映射一步封装**（最常用） |
+| `readb/readw/readl(addr)` | 读 8/16/32 位（带内存屏障） |
+| `writeb/writew/writel(val, addr)` | 写 8/16/32 位（带内存屏障） |
+| `iounmap(addr)` | 解除映射 |
+| `release_mem_region(start, n)` | 释放资源 |
+
+### 内存屏障细节
+
+```c
+#define readl(c)  ({ u32 __v = readl_relaxed(c); __iormb(); __v; })   // 读后屏障
+#define writel(v, c) ({ __iowmb(); writel_relaxed(v, c); })           // 写前屏障
+```
+
+`readl`/`writel` 内置 `__iormb`/`__iowmb` 屏障——保证寄存器访问顺序不被 CPU/编译器重排。**relaxed 版本无屏障**，只在证明顺序无所谓的场景用。
+
+### 常见坑
+
+| 坑 | 表现 | 后果 |
+|----|------|------|
+| 跳过 request 直接 ioremap | 多驱动映射同一区域 | 寄存器操作互相踩踏 |
+| 忘 iounmap | 映射泄漏 | 内存映射表耗尽 |
+| 用普通指针读写寄存器 | 编译器重排/缓存不一致 | 寄存器读写顺序错乱 |
+| 忘了读写屏障 | 前后寄存器操作乱序 | 硬件状态机错乱 |
+
+### 与 YuchenOS 的关联
+
+| MMIO 知识点 | 项目融入 | 说明 |
+|------------|---------|------|
+| 申请→映射→访问→释放四步 | `core/install.py` 资源生命周期 | 资源四步管理 ↔ 设备资源四步管理 |
+| devm 一步封装（申请+映射） | `core/auto_update.py` 清理器 | 分配即注册模式 |
+| 读写屏障保证顺序 | `core/bootdiag.py` 阶段顺序 | 操作顺序对硬件可见性 ↔ 诊断步骤顺序 |
+| relaxed 版本按需使用 | `core/shirudo.py` 就绪检查 | 无屏障快路径 vs 有屏障安全路径 |
+| 区域申请防冲突 | `core/partitioning.py` 区域互斥 | 资源占用标记防并发冲突 |
+| 物理/虚拟地址分离 | `core/payloadcheck.py` 偏移解析 | 物理布局与逻辑访问的映射层 |
