@@ -270,6 +270,9 @@ def test_peripheral_page_render():
         manufacturer="Corsair", product="K95 RGB",
         serial="SN-001", bus_num="1", device_num="5",
         interface_classes=[0x03, 0xff],
+        usb_version="USB 2.0", speed_mbps="480",
+        max_power_ma="500mA", driver_bound="usbhid",
+        sysfs_path="/sys/bus/usb/devices/1-5",
     )
     advice = PeripheralAdvice(
         device=dev, risk="ok",
@@ -293,6 +296,13 @@ def test_peripheral_page_render():
     assert "apt install liquidctl" in html, f"详情应含安装步骤: {html}"
     assert "固件版本" in html, f"详情应含注意事项: {html}"
     assert "接口类" in html, f"详情应含接口类: {html}"
+    # deepin/openKylin 风格新字段
+    assert "USB 2.0" in html, f"详情应含 USB 版本: {html}"
+    assert "480 Mbps" in html, f"详情应含速度: {html}"
+    assert "500mA" in html, f"详情应含功耗: {html}"
+    assert "usbhid" in html, f"详情应含驱动绑定: {html}"
+    assert "sysfs" in html, f"详情应含 sysfs 路径: {html}"
+    assert "内核驱动已绑定" in html, f"详情应含驱动状态: {html}"
 
     # 验证重新扫描按钮可点击
     assert hasattr(win, "_rescan_peripherals"), "_rescan_peripherals 方法缺失"

@@ -411,7 +411,12 @@ class YuchenInstallerQt(QMainWindow):
             risk = a.risk
             badge = {"high": "✗", "medium": "⚠", "ok": "✓", "low": "○"}.get(risk, "?")
             cls = a.device.class_text
-            text = f"  {badge}  {a.device.display_name}  [{a.status_text}]  ({cls})"
+            usb_ver = a.device.usb_version
+            text = f"  {badge}  {a.device.display_name}  [{a.status_text}]"
+            if cls:
+                text += f"  ({cls})"
+            if usb_ver:
+                text += f"  {usb_ver}"
             item = QListWidgetItem(text)
             item.setForeground(QColor(risk_colors.get(risk, self._theme.values["fg_2"])))
             item.setData(Qt.UserRole, a)
@@ -436,7 +441,14 @@ class YuchenInstallerQt(QMainWindow):
         self._render()
 
     def _on_dev_select(self, row: int) -> None:
-        """设备选中时展示详情（设备信息 + 接口类 + 库匹配 + 结论 + 步骤 + 警告）。"""
+        """设备选中时展示详情（设备属性 + 驱动状态 + 库匹配 + 结论 + 步骤 + 警告）。
+
+        参考 deepin v25 / openKylin v3.0 外设详情页设计：
+        - 设备属性（USB 版本/速度/功耗/sysfs 路径）
+        - 驱动状态（内核绑定/未绑定 + 加载命令）
+        - 库匹配（项目/包/能力徽章/备注/特殊标记）
+        - 风险等级 + 结论 + 可执行步骤 + 注意事项
+        """
         if row < 0 or not hasattr(self, "_dev_list"):
             return
         item = self._dev_list.item(row)
@@ -460,10 +472,49 @@ class YuchenInstallerQt(QMainWindow):
         if dev.bus_num:
             lines.append(f"USB 总线：{dev.bus_num}  设备号：{dev.device_num}")
 
+        # --- USB 物理属性（deepin/openKylin 风格）---
+        usb_props = []
+        if dev.usb_version:
+            usb_props.append(dev.usb_version)
+        if dev.speed_mbps:
+            usb_props.append(f"{dev.speed_mbps} Mbps")
+        if dev.max_power_ma:
+            usb_props.append(dev.max_power_ma)
+        if usb_props:
+            lines.append(f"USB 规格：{' | '.join(usb_props)}")
+
+        # --- sysfs 路径（调试用）---
+        if dev.sysfs_path:
+            lines.append(
+                f'<span style="color: {v["fg_3"]}; font-size: 10px;">'
+                f'sysfs: {dev.sysfs_path}</span>'
+            )
+
         # --- 接口类 ---
         lines.append(f"接口类：{dev.class_text}")
         if dev.is_vendor_specific_only:
-            lines.append('<span style="color: %s;">⚠ 全部接口为厂商自定义类（0xff）</span>' % v["warning"])
+            lines.append(
+                '<span style="color: %s;">⚠ 全部接口为厂商自定义类（0xff）</span>'
+                % v["warning"]
+            )
+
+        # --- 驱动状态（deepin/openKylin 核心字段）---
+        if dev.driver_bound:
+            lines.append(
+                f'<span style="color: {v["success"]};">'
+                f'✓ 内核驱动已绑定：{dev.driver_bound}</span>'
+            )
+        else:
+            lines.append(
+                f'<span style="color: {v["warning"]};">'
+                f'✗ 未绑定内核驱动</span>'
+            )
+            # 尝试从库匹配推断驱动模块名
+            if a.entry is not None and a.entry.packages:
+                lines.append(
+                    f'<span style="color: {v["fg_2"]};">'
+                    f'建议安装：{", ".join(a.entry.packages)}</span>'
+                )
 
         # --- 库匹配信息 ---
         if a.entry is not None:
@@ -474,8 +525,15 @@ class YuchenInstallerQt(QMainWindow):
                 lines.append(f"开源项目：{', '.join(e.projects)}")
             if e.packages:
                 lines.append(f"安装包：{', '.join(e.packages)}")
+            # 能力徽章
             if e.capabilities:
-                lines.append(f"支持能力：{', '.join(e.capabilities)}")
+                badges = " ".join(
+                    f'<span style="background: {v["surface_2"]};'
+                    f' color: {v["accent"]}; padding: 1px 6px;'
+                    f' border-radius: 3px; font-size: 10px;">{cap}</span>'
+                    for cap in e.capabilities
+                )
+                lines.append(f"支持能力：{badges}")
             if e.note:
                 lines.append(f"备注：{e.note}")
             if e.generic_id:

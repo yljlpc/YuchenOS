@@ -91,6 +91,12 @@ class UsbDevice:
     bus_num: str = ""
     device_num: str = ""
     interface_classes: list = field(default_factory=list)  # 去重后的 bInterfaceClass 列表
+    # 设备属性（sysfs 采集，缺失时空串）
+    usb_version: str = ""   # "USB 2.0" / "USB 3.0" / "USB 3.2 Gen1" / "USB 3.2 Gen2"
+    speed_mbps: str = ""    # "480" / "5000" / "10000"
+    max_power_ma: str = ""  # "500mA" / "900mA"
+    driver_bound: str = ""  # 内核绑定驱动名（空 = 未绑定）
+    sysfs_path: str = ""    # /sys/bus/usb/devices/1-2
 
     @property
     def vid_pid(self) -> str:
@@ -121,6 +127,20 @@ class UsbDevice:
         return bool(self.interface_classes) and all(
             c == CLASS_VENDOR_SPEC for c in self.interface_classes
         )
+
+    @property
+    def driver_status(self) -> str:
+        """驱动状态摘要文案（供 GUI 展示）。"""
+        if not self.driver_bound:
+            return "未绑定内核驱动"
+        return f"已绑定 {self.driver_bound}"
+
+    @property
+    def driver_load_hint(self) -> str:
+        """驱动加载提示命令（供 GUI 复制）。"""
+        if not self.driver_bound:
+            return "（无内核驱动，需安装用户态工具）"
+        return f"modprobe {self.driver_bound}"
 
 
 @dataclass
@@ -173,6 +193,35 @@ def _parse_hex(text: str) -> str:
         return ""
 
 
+def _usb_version_text(bcd: str) -> str:
+    """bcdUSB 十六进制 → 人类可读 USB 版本。
+
+    bcdUSB 编码：主字节=major，次字节=minor（BCD 编码）。
+    0x0200 → USB 2.0，0x0300 → USB 3.0，0x0310 → USB 3.1 Gen1，
+    0x0320 → USB 3.2 Gen2，0x0330 → USB 3.2 Gen2x2。
+    """
+    t = (bcd or "").strip().lower()
+    if not t:
+        return ""
+    try:
+        v = int(t, 16)
+    except ValueError:
+        return ""
+    major = (v >> 8) & 0xff
+    minor = v & 0xff
+    if major == 2:
+        return "USB 2.0"
+    if major == 3:
+        if minor == 0:
+            return "USB 3.0"
+        if minor == 10:
+            return "USB 3.1 Gen1"
+        if minor == 20:
+            return "USB 3.2 Gen2"
+        return f"USB 3.{minor // 10}"
+    return f"USB {major}"
+
+
 def detect_usb(sysfs_root: str = SYSFS_USB) -> list:
     """
     扫描 sysfs 列出 USB 整设备。
@@ -218,6 +267,22 @@ def detect_usb(sysfs_root: str = SYSFS_USB) -> list:
             pass
 
         bus, _, devnum = name.partition("-")
+        # USB 版本与速度（bcdUSB → 版本文本, speed → Mbps）
+        usb_ver = _read(os.path.join(base, "bcdUSB"))
+        speed_raw = _read(os.path.join(base, "speed"))
+        usb_version = _usb_version_text(usb_ver)
+        speed_mbps = speed_raw.strip() if speed_raw.strip().isdigit() else ""
+        # 最大功耗
+        max_power = _read(os.path.join(base, "bMaxPower")).strip()
+        # 内核驱动绑定（driver 是 symlink，读 target）
+        driver_link = os.path.join(base, "driver")
+        driver_name = ""
+        try:
+            driver_name = os.path.basename(
+                os.readlink(driver_link)
+            ) if os.path.islink(driver_link) else ""
+        except OSError:
+            pass
         devices.append(UsbDevice(
             vid=vid, pid=pid,
             manufacturer=_read(os.path.join(base, "manufacturer")),
@@ -225,6 +290,9 @@ def detect_usb(sysfs_root: str = SYSFS_USB) -> list:
             serial=_read(os.path.join(base, "serial")),
             bus_num=bus, device_num=devnum,
             interface_classes=classes,
+            usb_version=usb_version, speed_mbps=speed_mbps,
+            max_power_ma=max_power, driver_bound=driver_name,
+            sysfs_path=base,
         ))
     return devices
 
