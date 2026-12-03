@@ -42,7 +42,7 @@ from PySide6.QtWidgets import (
 )
 
 from core import hardware, mirror_detect, network, peripheral, wizard
-from core import syscheck, multiboot, hwcompat
+from core import syscheck, multiboot, hwcompat, diskhealth
 from gui.components_qt import (
     LingmoButtonRow,
     LingmoCard,
@@ -286,6 +286,61 @@ class YuchenInstallerQt(QMainWindow):
             )
             card.add_widget(sug)
 
+        self.body_layout.addWidget(card)
+
+        # 磁盘健康检测（参照 deepin v25 SMART 检测）
+        self._disk_health_card()
+
+        self._disk_summary_card()
+
+    def _disk_health_card(self):
+        """磁盘健康检测卡片（参照 deepin v25 SMART 检测）。"""
+        v = self._theme.values
+        report = diskhealth.check_all(
+            devices=[d.name for d in self.w.disks] or None
+        )
+        card = LingmoCard(
+            f"磁盘健康检测（{report.ok_count}正常 / "
+            f"{report.warning_count}警告 / {report.fail_count}故障）"
+        )
+        if not report.results:
+            info = QLabel("未检测到磁盘。")
+            info.setStyleSheet(
+                f"color: {v['fg_2']}; background: transparent;"
+            )
+            card.add_widget(info)
+        else:
+            for r in report.results:
+                icon = {"ok": "✓", "warning": "⚠", "fail": "✗",
+                        "unknown": "?"}.get(r.health, "?")
+                size_str = (f"{r.size_bytes / (1024**3):.0f} GB"
+                            if r.size_bytes else "未知")
+                line = QLabel(
+                    f"  {icon} {r.device}  ({r.model or '未知型号'})"
+                    f"  {size_str}  [{r.health}]"
+                )
+                color = ({"ok": "success", "warning": "warning",
+                          "fail": "danger", "unknown": "info"}
+                         .get(r.health, "fg_2"))
+                line.setStyleSheet(
+                    f"color: {v[color]}; background: transparent;"
+                    f" font-size: 12px;"
+                )
+                card.add_widget(line)
+                if r.detail:
+                    detail = QLabel(f"     {r.detail}")
+                    detail.setStyleSheet(
+                        f"color: {v['fg_3']}; background: transparent;"
+                        f" font-size: 11px;"
+                    )
+                    card.add_widget(detail)
+        if report.has_warning:
+            warn = QLabel("⚠ 存在健康警告的磁盘，建议检查后再安装")
+            warn.setStyleSheet(
+                f"color: {v['danger']}; background: transparent;"
+                f" font-weight: bold;"
+            )
+            card.add_widget(warn)
         self.body_layout.addWidget(card)
 
     def _page_language(self):
