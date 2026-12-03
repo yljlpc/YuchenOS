@@ -16,7 +16,7 @@ if _project_root not in sys.path:
     sys.path.insert(0, _project_root)
 
 from PySide6.QtCore import Qt, QSize, Signal, QTimer
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QFont, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QFrame, QProgressBar,
@@ -24,6 +24,36 @@ from PySide6.QtWidgets import (
     QComboBox, QLineEdit, QCheckBox, QSpinBox,
     QMessageBox, QWidget,
 )
+import base64
+
+# 内联图标 SVG（使用已下载的 Lucide/Material Symbols）
+ICON_SVGS = {
+    "welcome": open("gui/icons/iconoven__welcome-mat.svg").read() if os.path.exists("gui/icons/iconoven__welcome-mat.svg") else None,
+    "globe": open("gui/icons/lucide__globe.svg").read() if os.path.exists("gui/icons/lucide__globe.svg") else None,
+    "keyboard": open("gui/icons/lucide__keyboard.svg").read() if os.path.exists("gui/icons/lucide__keyboard.svg") else None,
+    "disk": open("gui/icons/lucide__hard-drive.svg").read() if os.path.exists("gui/icons/lucide__hard-drive.svg") else None,
+    "download": open("gui/icons/lucide__download.svg").read() if os.path.exists("gui/icons/lucide__download.svg") else None,
+    "user": open("gui/icons/lucide__user.svg").read() if os.path.exists("gui/icons/lucide__user.svg") else None,
+    "settings": open("gui/icons/lucide__settings.svg").read() if os.path.exists("gui/icons/lucide__settings.svg") else None,
+    "usb": open("gui/icons/lucide__usb.svg").read() if os.path.exists("gui/icons/lucide__usb.svg") else None,
+    "install": open("gui/icons/material-symbols__install-desktop.svg").read() if os.path.exists("gui/icons/material-symbols__install-desktop.svg") else None,
+    "check": open("gui/icons/lucide__check.svg").read() if os.path.exists("gui/icons/lucide__check.svg") else None,
+    "arrow-left": open("gui/icons/lucide__arrow-left.svg").read() if os.path.exists("gui/icons/lucide__arrow-left.svg") else None,
+    "arrow-right": open("gui/icons/lucide__arrow-right.svg").read() if os.path.exists("gui/icons/lucide__arrow-right.svg") else None,
+}
+
+def _make_icon(svg_str: str, color: str = "#2e5cf6", size: int = 20) -> QIcon:
+    """从 SVG 字符串创建带颜色的 QIcon。"""
+    if not svg_str:
+        return QIcon()
+    # 替换 stroke="currentColor" 为实际颜色
+    colored = svg_str.replace('stroke="currentColor"', f'stroke="{color}"')
+    b64 = base64.b64encode(colored.encode()).decode()
+    pm = QPixmap()
+    pm.loadFromData(base64.b64decode(f"data:image/svg+xml;base64,{b64}".encode()))
+    if pm.isNull():
+        return QIcon()
+    return QIcon(pm.scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation))
 
 from core import hardware, wizard, peripheral
 from gui.theme_qt import get_theme
@@ -103,14 +133,20 @@ class YuchenInstallerQt(QMainWindow):
         bot = QFrame()
         bot.setStyleSheet(f"background-color: {v['bg']}; padding: 12px 24px;")
         bot_layout = QHBoxLayout(bot)
-        
+
         self.back_btn = QPushButton("← 上一步")
+        if ICON_SVGS.get("arrow-left"):
+            self.back_btn.setIcon(_make_icon(ICON_SVGS["arrow-left"]))
+            self.back_btn.setIconSize(QSize(20, 20))
         self.back_btn.clicked.connect(self._back)
         self.next_btn = QPushButton("下一步 →")
+        if ICON_SVGS.get("arrow-right"):
+            self.next_btn.setIcon(_make_icon(ICON_SVGS["arrow-right"], "#2e5cf6"))
+            self.next_btn.setIconSize(QSize(20, 20))
         self.next_btn.setObjectName("accentBtn")
         self.next_btn.clicked.connect(self._next)
         self.status_lbl = QLabel()
-        
+
         bot_layout.addWidget(self.back_btn)
         bot_layout.addStretch()
         bot_layout.addWidget(self.status_lbl)

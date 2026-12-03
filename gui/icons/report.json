@@ -1,0 +1,564 @@
+{
+  "title": "YuchenOS Installer Icons",
+  "results": [
+    {
+      "label": "welcome",
+      "query": "welcome start icon",
+      "decision": "accepted",
+      "keywords": [
+        "welcome",
+        "start"
+      ],
+      "kind": "ui",
+      "chain": [
+        "lucide",
+        "tabler",
+        "material-symbols",
+        "ph",
+        "heroicons",
+        "bi",
+        "ri",
+        "feather",
+        "fluent",
+        "iconoir",
+        "carbon",
+        "mdi",
+        "icon-park",
+        "iconify-all",
+        "svgrepo"
+      ],
+      "score": 84.0,
+      "icon": "iconoven:welcome-mat",
+      "steps": [
+        {
+          "source": "Lucide",
+          "status": "below_accept",
+          "best": 68.7,
+          "icon": "lucide:list-start"
+        },
+        {
+          "source": "Tabler Icons",
+          "status": "below_accept",
+          "best": 62.1,
+          "icon": "tabler:text-regex-start"
+        },
+        {
+          "source": "Material Symbols (Google)",
+          "status": "below_accept",
+          "best": 70.5,
+          "icon": "material-symbols:line-start"
+        },
+        {
+          "source": "Phosphor Icons",
+          "status": "no_hit",
+          "best": null,
+          "icon": null
+        },
+        {
+          "source": "Heroicons",
+          "status": "below_accept",
+          "best": 57.3,
+          "icon": "heroicons:arrow-left-start-on-rectangle"
+        },
+        {
+          "source": "Bootstrap Icons",
+          "status": "below_accept",
+          "best": 60.7,
+          "icon": "bi:skip-start"
+        },
+        {
+          "source": "Remix Icon",
+          "status": "below_accept",
+          "best": 59.1,
+          "icon": "ri:rewind-start-fill"
+        },
+        {
+          "source": "Feather",
+          "status": "no_hit",
+          "best": null,
+          "icon": null
+        },
+        {
+          "source": "Fluent UI System Icons (Microsoft)",
+          "status": "below_accept",
+          "best": 52.7,
+          "icon": "fluent:share-screen-start-16-filled"
+        },
+        {
+          "source": "Iconoir",
+          "status": "below_accept",
+          "best": 49.8,
+          "icon": "iconoir:restart"
+        },
+        {
+          "source": "Carbon Icons (IBM)",
+          "status": "below_accept",
+          "best": 49.8,
+          "icon": "carbon:restart"
+        },
+        {
+          "source": "Material Design Icons (Pictogrammers)",
+          "status": "below_accept",
+          "best": 78.0,
+          "icon": "mdi:human-welcome"
+        },
+        {
+          "source": "IconPark (ByteDance)",
+          "status": "below_accept",
+          "best": 57.7,
+          "icon": "icon-park:go-start"
+        },
+        {
+          "source": "Iconify 全库聚合检索",
+          "status": "accepted",
+          "best": 84.0,
+          "icon": "iconoven:welcome-mat"
+        }
+      ]
+    },
+    {
+      "label": "language",
+      "query": "globe world language translation",
+      "decision": "accepted",
+      "keywords": [
+        "globe",
+        "world",
+        "language",
+        "translation"
+      ],
+      "kind": "ui",
+      "chain": [
+        "lucide",
+        "tabler",
+        "material-symbols",
+        "ph",
+        "heroicons",
+        "bi",
+        "ri",
+        "feather",
+        "fluent",
+        "iconoir",
+        "carbon",
+        "mdi",
+        "icon-park",
+        "iconify-all",
+        "svgrepo"
+      ],
+      "score": 100.0,
+      "icon": "lucide:globe",
+      "steps": [
+        {
+          "source": "Lucide",
+          "status": "accepted",
+          "best": 100.0,
+          "icon": "lucide:globe"
+        }
+      ]
+    },
+    {
+      "label": "keyboard",
+      "query": "keyboard input",
+      "decision": "accepted",
+      "keywords": [
+        "keyboard",
+        "input"
+      ],
+      "kind": "ui",
+      "chain": [
+        "lucide",
+        "tabler",
+        "material-symbols",
+        "ph",
+        "heroicons",
+        "bi",
+        "ri",
+        "feather",
+        "fluent",
+        "iconoir",
+        "carbon",
+        "mdi",
+        "icon-park",
+        "iconify-all",
+        "svgrepo"
+      ],
+      "score": 100.0,
+      "icon": "lucide:keyboard",
+      "steps": [
+        {
+          "source": "Lucide",
+          "status": "accepted",
+          "best": 100.0,
+          "icon": "lucide:keyboard"
+        }
+      ]
+    },
+    {
+      "label": "disk",
+      "query": "hard drive disk storage partition",
+      "decision": "accepted",
+      "keywords": [
+        "hard",
+        "drive",
+        "disk",
+        "storage",
+        "partition"
+      ],
+      "kind": "ui",
+      "chain": [
+        "lucide",
+        "tabler",
+        "material-symbols",
+        "ph",
+        "heroicons",
+        "bi",
+        "ri",
+        "feather",
+        "fluent",
+        "iconoir",
+        "carbon",
+        "mdi",
+        "icon-park",
+        "iconify-all",
+        "svgrepo"
+      ],
+      "score": 100.0,
+      "icon": "lucide:hard-drive",
+      "steps": [
+        {
+          "source": "Lucide",
+          "status": "accepted",
+          "best": 100.0,
+          "icon": "lucide:hard-drive"
+        }
+      ]
+    },
+    {
+      "label": "mirror",
+      "query": "download mirror source repository",
+      "decision": "accepted",
+      "keywords": [
+        "download",
+        "mirror",
+        "source",
+        "repository"
+      ],
+      "kind": "ui",
+      "chain": [
+        "lucide",
+        "tabler",
+        "material-symbols",
+        "ph",
+        "heroicons",
+        "bi",
+        "ri",
+        "feather",
+        "fluent",
+        "iconoir",
+        "carbon",
+        "mdi",
+        "icon-park",
+        "iconify-all",
+        "svgrepo"
+      ],
+      "score": 100.0,
+      "icon": "lucide:download",
+      "steps": [
+        {
+          "source": "Lucide",
+          "status": "accepted",
+          "best": 100.0,
+          "icon": "lucide:download"
+        }
+      ]
+    },
+    {
+      "label": "user",
+      "query": "user account profile person",
+      "decision": "accepted",
+      "keywords": [
+        "user",
+        "account",
+        "profile",
+        "person"
+      ],
+      "kind": "ui",
+      "chain": [
+        "lucide",
+        "tabler",
+        "material-symbols",
+        "ph",
+        "heroicons",
+        "bi",
+        "ri",
+        "feather",
+        "fluent",
+        "iconoir",
+        "carbon",
+        "mdi",
+        "icon-park",
+        "iconify-all",
+        "svgrepo"
+      ],
+      "score": 100.0,
+      "icon": "lucide:user",
+      "steps": [
+        {
+          "source": "Lucide",
+          "status": "accepted",
+          "best": 100.0,
+          "icon": "lucide:user"
+        }
+      ]
+    },
+    {
+      "label": "advanced",
+      "query": "settings gear configuration sliders",
+      "decision": "accepted",
+      "keywords": [
+        "settings",
+        "gear",
+        "configuration",
+        "sliders"
+      ],
+      "kind": "ui",
+      "chain": [
+        "lucide",
+        "tabler",
+        "material-symbols",
+        "ph",
+        "heroicons",
+        "bi",
+        "ri",
+        "feather",
+        "fluent",
+        "iconoir",
+        "carbon",
+        "mdi",
+        "icon-park",
+        "iconify-all",
+        "svgrepo"
+      ],
+      "score": 100.0,
+      "icon": "lucide:settings",
+      "steps": [
+        {
+          "source": "Lucide",
+          "status": "accepted",
+          "best": 100.0,
+          "icon": "lucide:settings"
+        }
+      ]
+    },
+    {
+      "label": "peripheral",
+      "query": "usb device hardware scan check",
+      "decision": "accepted",
+      "keywords": [
+        "usb",
+        "device",
+        "hardware",
+        "scan",
+        "check"
+      ],
+      "kind": "ui",
+      "chain": [
+        "lucide",
+        "tabler",
+        "material-symbols",
+        "ph",
+        "heroicons",
+        "bi",
+        "ri",
+        "feather",
+        "fluent",
+        "iconoir",
+        "carbon",
+        "mdi",
+        "icon-park",
+        "iconify-all",
+        "svgrepo"
+      ],
+      "score": 100.0,
+      "icon": "lucide:usb",
+      "steps": [
+        {
+          "source": "Lucide",
+          "status": "accepted",
+          "best": 100.0,
+          "icon": "lucide:usb"
+        }
+      ]
+    },
+    {
+      "label": "install",
+      "query": "install upgrade arrow up deploy",
+      "decision": "accepted",
+      "keywords": [
+        "install",
+        "upgrade",
+        "arrow",
+        "up",
+        "deploy"
+      ],
+      "kind": "ui",
+      "chain": [
+        "lucide",
+        "tabler",
+        "material-symbols",
+        "ph",
+        "heroicons",
+        "bi",
+        "ri",
+        "feather",
+        "fluent",
+        "iconoir",
+        "carbon",
+        "mdi",
+        "icon-park",
+        "iconify-all",
+        "svgrepo"
+      ],
+      "score": 91.8,
+      "icon": "material-symbols:install-desktop",
+      "steps": [
+        {
+          "source": "Lucide",
+          "status": "below_accept",
+          "best": 73.7,
+          "icon": "lucide:arrow-up"
+        },
+        {
+          "source": "Tabler Icons",
+          "status": "below_accept",
+          "best": 72.1,
+          "icon": "tabler:arrow-up"
+        },
+        {
+          "source": "Material Symbols (Google)",
+          "status": "accepted",
+          "best": 91.8,
+          "icon": "material-symbols:install-desktop"
+        }
+      ]
+    },
+    {
+      "label": "done",
+      "query": "check mark complete done success",
+      "decision": "accepted",
+      "keywords": [
+        "check",
+        "mark",
+        "complete",
+        "done",
+        "success"
+      ],
+      "kind": "ui",
+      "chain": [
+        "lucide",
+        "tabler",
+        "material-symbols",
+        "ph",
+        "heroicons",
+        "bi",
+        "ri",
+        "feather",
+        "fluent",
+        "iconoir",
+        "carbon",
+        "mdi",
+        "icon-park",
+        "iconify-all",
+        "svgrepo"
+      ],
+      "score": 100.0,
+      "icon": "lucide:check",
+      "steps": [
+        {
+          "source": "Lucide",
+          "status": "accepted",
+          "best": 100.0,
+          "icon": "lucide:check"
+        }
+      ]
+    },
+    {
+      "label": "back",
+      "query": "arrow left back return",
+      "decision": "accepted",
+      "keywords": [
+        "arrow",
+        "left",
+        "back",
+        "return"
+      ],
+      "kind": "ui",
+      "chain": [
+        "lucide",
+        "tabler",
+        "material-symbols",
+        "ph",
+        "heroicons",
+        "bi",
+        "ri",
+        "feather",
+        "fluent",
+        "iconoir",
+        "carbon",
+        "mdi",
+        "icon-park",
+        "iconify-all",
+        "svgrepo"
+      ],
+      "score": 100.0,
+      "icon": "lucide:arrow-left",
+      "steps": [
+        {
+          "source": "Lucide",
+          "status": "accepted",
+          "best": 100.0,
+          "icon": "lucide:arrow-left"
+        }
+      ]
+    },
+    {
+      "label": "forward",
+      "query": "arrow right next forward continue",
+      "decision": "accepted",
+      "keywords": [
+        "arrow",
+        "right",
+        "next",
+        "forward",
+        "continue"
+      ],
+      "kind": "ui",
+      "chain": [
+        "lucide",
+        "tabler",
+        "material-symbols",
+        "ph",
+        "heroicons",
+        "bi",
+        "ri",
+        "feather",
+        "fluent",
+        "iconoir",
+        "carbon",
+        "mdi",
+        "icon-park",
+        "iconify-all",
+        "svgrepo"
+      ],
+      "score": 100.0,
+      "icon": "lucide:arrow-right",
+      "steps": [
+        {
+          "source": "Lucide",
+          "status": "accepted",
+          "best": 100.0,
+          "icon": "lucide:arrow-right"
+        }
+      ]
+    }
+  ]
+}
