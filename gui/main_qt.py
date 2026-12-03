@@ -8,24 +8,30 @@ gui/main_qt.py — YuchenOS 图形安装向导（PySide6，Wayland 原生）
 from __future__ import annotations
 import sys
 import os
-sys.path.insert(0, ".")
 
-from PySide6.QtCore import Qt, QSize, Signal
+# 确保能从任何目录运行
+_script_dir = os.path.dirname(os.path.abspath(__file__))
+_project_root = os.path.dirname(_script_dir)
+if _project_root not in sys.path:
+    sys.path.insert(0, _project_root)
+
+from PySide6.QtCore import Qt, QSize, Signal, QTimer
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
-    QApplication, QWidget, QVBoxLayout, QHBoxLayout,
+    QApplication, QMainWindow, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QFrame, QProgressBar,
-    QScrollArea, QGroupBox, QRadioButton, QTextEdit,
+    QScrollArea, QGroupBox, QTextEdit,
     QComboBox, QLineEdit, QCheckBox, QSpinBox,
-    QTreeWidget, QTreeWidgetItem, QMessageBox,
+    QMessageBox, QWidget,
 )
 
 from core import hardware, wizard, peripheral
 from gui.theme_qt import get_theme
-from gui.components_qt import LingmoWindow, LingmoAppBar, LingmoPanel
 
 
-class YuchenInstallerQt:
+class YuchenInstallerQt(QMainWindow):
+    """YuchenOS 安装向导 PyQt6 版本。"""
+    
     STAGE_TITLES = {
         "WELCOME": "欢迎", "LANGUAGE": "语言", "KEYMAP": "键盘布局",
         "DISK": "磁盘分区", "MIRROR": "软件源", "USER": "创建用户",
@@ -33,129 +39,84 @@ class YuchenInstallerQt:
         "INSTALL": "确认并安装", "DONE": "安装完成",
     }
 
-    def __init__(self, root: LingmoWindow, allow_write: bool = False):
-        self.w = wizard.Wizard(allow_write=allow_write)
+    def __init__(self, allow_write: bool = False):
+        super().__init__()
         self.allow_write = allow_write
-        self.root = root
         self._theme = get_theme(mode="light", accent="blue")
-        self._build_shell()
+        self._build_ui()
         self._refresh()
         self._render()
 
-    def _build_shell(self):
-        v = self._theme.values
-        layout = QVBoxLayout(self.root)
+    def _build_ui(self):
+        """构建主界面框架。"""
+        self.setWindowTitle("YuchenOS 安装向导 — Qt 版")
+        self.setMinimumSize(800, 600)
+        
+        # 中央部件
+        central = QWidget()
+        self.setCentralWidget(central)
+        layout = QVBoxLayout(central)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-
-        # 顶部栏
-        self.appbar = LingmoAppBar()
-        self.appbar.setTitle("YuchenOS 安装向导")
-        layout.addWidget(self.appbar)
-
-        # 进度条区域
+        
+        v = self._theme.values
+        
+        # 顶部工具栏
+        toolbar = QFrame()
+        toolbar.setObjectName("toolbar")
+        toolbar.setStyleSheet(f"background-color: {v['topbar_bg']}; padding: 8px;")
+        tb_layout = QHBoxLayout(toolbar)
+        tb_layout.setContentsMargins(16, 8, 16, 8)
+        
+        self.title_lbl = QLabel("YuchenOS 安装向导")
+        self.title_lbl.setObjectName("titleLbl")
+        tb_layout.addWidget(self.title_lbl)
+        tb_layout.addStretch()
+        
+        btn_close = QPushButton("✕")
+        btn_close.clicked.connect(self.close)
+        tb_layout.addWidget(btn_close)
+        layout.addWidget(toolbar)
+        
+        # 进度条
         progress_frame = QFrame()
-        progress_layout = QVBoxLayout(progress_frame)
+        progress_frame.setMaximumHeight(6)
+        p_layout = QVBoxLayout(progress_frame)
         self.progress = QProgressBar()
-        self.progress.setMaximumHeight(6)
+        self.progress.setMaximumHeight(4)
         self.progress.setTextVisible(False)
-        progress_layout.addWidget(self.progress)
+        p_layout.addWidget(self.progress)
         layout.addWidget(progress_frame)
-
+        
         # 主内容区（可滚动）
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
-        self.scroll.setStyleSheet(f"background-color: {v['surface_2']};")
+        self.scroll.setStyleSheet(f"background-color: {v['surface_2']}; border: none;")
         self.body_container = QWidget()
         self.body_layout = QVBoxLayout(self.body_container)
         self.body_layout.setAlignment(Qt.AlignTop)
         self.body_layout.setContentsMargins(24, 20, 24, 20)
         self.scroll.setWidget(self.body_container)
         layout.addWidget(self.scroll)
-
-        # 底部按钮栏
-        bot = QHBoxLayout()
-        bot.setContentsMargins(24, 12, 24, 16)
+        
+        # 底部按钮
+        bot = QFrame()
+        bot.setStyleSheet(f"background-color: {v['bg']}; padding: 12px 24px;")
+        bot_layout = QHBoxLayout(bot)
+        
         self.back_btn = QPushButton("← 上一步")
         self.back_btn.clicked.connect(self._back)
         self.next_btn = QPushButton("下一步 →")
         self.next_btn.setObjectName("accentBtn")
         self.next_btn.clicked.connect(self._next)
         self.status_lbl = QLabel()
-        bot.addWidget(self.back_btn)
-        bot.addStretch()
-        bot.addWidget(self.status_lbl, alignment=Qt.AlignRight)
-        bot.addWidget(self.next_btn)
-        layout.addLayout(bot)
+        
+        bot_layout.addWidget(self.back_btn)
+        bot_layout.addStretch()
+        bot_layout.addWidget(self.status_lbl)
+        bot_layout.addWidget(self.next_btn)
+        layout.addWidget(bot)
 
-        # 控制面板
-        self.control_panel = LingmoPanel(self.root)
-
-    # ---- 导航 ----
-    def _refresh(self):
-        self.w._refresh()
-
-    def _render(self):
-        for i in reversed(range(self.body_layout.count())):
-            self.body_layout.itemAt(i).widget().setParent(None)
-        st = self.w.stage
-        idx = self.w.stage_index()
-        self.progress.setValue(idx)
-        self.appbar.setTitle(self.STAGE_TITLES[st])
-        self.status_lbl.setText("")
-        getattr(self, f"_page_{st.lower()}")()
-        self.back_btn.setEnabled(idx > 0)
-        self.next_btn.setText(
-            "开始安装" if st == "INSTALL" else ("完成" if st == "DONE" else "下一步 →")
-        )
-
-    def _collect_form(self):
-        for attr in ("lang_v", "km_v", "mir_v", "user_v"):
-            v = getattr(self, attr, None)
-            if v is None:
-                continue
-            val = v.currentText() if hasattr(v, 'currentText') else v.text()
-            if attr == "lang_v": self.w.lang = val
-            elif attr == "km_v": self.w.keymap = val
-            elif attr == "mir_v": self.w.source_rootfs = val
-            elif attr == "user_v": self.w.first_user = val
-        if hasattr(self, "layout_v"):
-            self.w.disk_layout = self.layout_v.currentText().lower()
-        if hasattr(self, "efi_v"):
-            self.w.use_efi = self.efi_v.isChecked()
-        if hasattr(self, "fs_v"):
-            self.w.root_fs = self.fs_v.currentText().lower()
-        if hasattr(self, "swap_v"):
-            self.w.swap_size = self.swap_v.currentText()
-        if hasattr(self, "home_v"):
-            self.w.home_pct = self.home_v.value()
-        self.w.target_disk = self._selected_disk()
-
-    def _next(self):
-        self._collect_form()
-        if self.w.stage == "INSTALL":
-            self._start_install()
-            return
-        if self.w.validate():
-            self.w.next()
-            self._render()
-        else:
-            self.status_lbl.setText("；".join(self.w.errors))
-            self.status_lbl.setStyleSheet("color: #e5544b;")
-
-    def _back(self):
-        self._collect_form()
-        self.w.back()
-        self._render()
-
-    def _selected_disk(self) -> str:
-        for d in self.w.disks:
-            var = getattr(self, f"dv_{d.name}", None)
-            if var and var.isChecked():
-                return d.name
-        return ""
-
-    # ---- 各阶段页面 ----
     def _page_welcome(self):
         v = self._theme.values
         lbl = QLabel(
@@ -171,9 +132,7 @@ class YuchenInstallerQt:
         self._disk_summary_qt()
 
     def _page_language(self):
-        v = self._theme.values
         grp = QGroupBox("系统语言")
-        grp.setStyleSheet(f"color: {v['fg_2']};")
         lay = QVBoxLayout(grp)
         self.lang_v = QComboBox()
         for l in ["zh_CN.UTF-8", "en_US.UTF-8", "ja_JP.UTF-8"]:
@@ -183,7 +142,6 @@ class YuchenInstallerQt:
         self.body_layout.addWidget(grp)
 
     def _page_keymap(self):
-        v = self._theme.values
         grp = QGroupBox("键盘布局")
         lay = QVBoxLayout(grp)
         self.km_v = QComboBox()
@@ -195,7 +153,6 @@ class YuchenInstallerQt:
 
     def _page_disk(self):
         self._disk_summary_qt()
-        self._build_part_table_qt()
         grp = QGroupBox("布局")
         lay = QVBoxLayout(grp)
         self.layout_v = QComboBox()
@@ -225,7 +182,6 @@ class YuchenInstallerQt:
         self.body_layout.addWidget(grp)
 
     def _page_advanced(self):
-        v = self._theme.values
         # 根文件系统选择
         fs_grp = QGroupBox("根文件系统")
         fs_lay = QVBoxLayout(fs_grp)
@@ -273,33 +229,16 @@ class YuchenInstallerQt:
         lbl.setStyleSheet(f"color: {v['fg']}; font-weight: bold;")
         self.body_layout.addWidget(lbl)
 
-        tree = QTreeWidget()
-        tree.setHeaderLabels(["设备", "状态", "VID:PID", "接口类"])
-        tree.setColumnWidth(0, 200)
-        tree.setColumnWidth(1, 100)
-        tree.setColumnWidth(2, 90)
-        tree.setColumnWidth(3, 120)
-        for a in advices:
-            item = QTreeWidgetItem([
-                a.device.display_name,
-                a.status_text,
-                a.device.vid_pid,
-                a.device.class_text,
-            ])
-            color_map = {"ok": "#2eb872", "medium": "#e9a23b", "high": "#e5544b"}
-            item.setForeground(1, QColor(color_map.get(a.risk, "#555")))
-            tree.addTopLevelItem(item)
-        self.body_layout.addWidget(tree)
-
         detail = QTextEdit()
         detail.setReadOnly(True)
-        detail.setText("选中上表中的设备查看详情。")
+        detail.setText("选中设备查看详情（功能开发中...）")
         detail.setStyleSheet(f"background: {v['surface_1']}; color: {v['fg']};")
         self.body_layout.addWidget(detail)
 
     def _page_install(self):
         v = self._theme.values
         self._collect_form()
+        
         if getattr(self.w, 'plan', None) and self.w.plan.mount_table:
             lines = ["分区方案："]
             for part, mp in sorted(self.w.plan.mount_table.items()):
@@ -334,72 +273,32 @@ class YuchenInstallerQt:
         lbl.setStyleSheet(f"color: {v['fg']}; background: transparent;")
         self.body_layout.addWidget(lbl)
 
-    # ---- 磁盘摘要 ----
+        ir = rep.get("install_report", {})
+        if ir:
+            lbl2 = QLabel(f"下一步：{ir.get('next', '')}")
+            self.body_layout.addWidget(lbl2)
+
+        for e in rep.get("errors", []):
+            err_lbl = QLabel(f"✗ {e}")
+            err_lbl.setStyleSheet("color: #e5544b;")
+            self.body_layout.addWidget(err_lbl)
+
     def _disk_summary_qt(self):
         v = self._theme.values
         grp = QGroupBox("可用磁盘")
         lay = QVBoxLayout(grp)
         usable = self.w.usable_disks()
+        self._disk_vars = {}
         for d in usable:
             cb = QCheckBox(f"{d.name} ({hardware.format_size(d.size_bytes)})")
-            var = getattr(self, f"dv_{d.name}", None)
-            if var is None:
-                cur = self.w.target_disk == d.name
-                var = type('BoolVar', (), {'_val': cur})()
-                setattr(self, f"dv_{d.name}", var)
-            cb.setChecked(var._val)
-            cb.stateChanged.connect(lambda s, dd=d: setattr(getattr(self, f"dv_{dd.name}"), '_val', bool(s)))
+            var = type('Var', (), {'checked': False})()
+            setattr(self, f"dv_{d.name}", var)
+            cb.toggled.connect(lambda checked, v=var: setattr(v, 'checked', checked))
             lay.addWidget(cb)
+            self._disk_vars[d.name] = cb
         blocked = [d for d in self.w.disks if not d.usable()]
         for d in blocked:
             lbl = QLabel(f"✗ {d.name} — {d.guardrail}")
             lbl.setStyleSheet(f"color: #e5544b;")
             lay.addWidget(lbl)
         self.body_layout.addWidget(grp)
-
-    def _build_part_table_qt(self):
-        grp = QGroupBox("目标盘分区（选中磁盘后显示）")
-        lay = QVBoxLayout(grp)
-        self.part_table = QTextEdit()
-        self.part_table.setReadOnly(True)
-        self.part_table.setMaximumHeight(120)
-        lay.addWidget(self.part_table)
-        self.body_layout.addWidget(grp)
-        # 延迟填充
-        QTimer.singleShot(50, self._fill_parts_qt)
-
-    def _fill_parts_qt(self):
-        name = self._selected_disk()
-        if not name:
-            self.part_table.setPlainText("(尚未选择目标磁盘)")
-            return
-        d = next((x for x in self.w.disks if x.name == name), None)
-        if d is None:
-            self.part_table.setPlainText(f"{name} 不存在")
-            return
-        lines = []
-        for p in d.partitions:
-            lines.append(f"  {p.name:<14} {hardware.format_size(p.size_bytes):>8}  "
-                        f"{p.fs_type or '未格式化':<8} {p.mountpoint or ''}")
-        self.part_table.setPlainText("\n".join(lines) if lines else "（无分区）")
-
-
-def main():
-    allow_write = "--allow-write" in sys.argv
-    # Wayland/XCB 兼容
-    os.environ.setdefault("QT_QPA_PLATFORM", "wayland;xcb")
-    app = QApplication(sys.argv)
-    
-    theme = get_theme(mode="light", accent="blue")
-    theme.apply_to_app(app)
-    
-    win = LingmoWindow()
-    win.setWindowTitle("YuchenOS 安装向导 — Aurora 融合主题")
-    installer = YuchenInstallerQt(win, allow_write=allow_write)
-    win.resize(800, 640)
-    win.show()
-    sys.exit(app.exec())
-
-
-if __name__ == "__main__":
-    main()
