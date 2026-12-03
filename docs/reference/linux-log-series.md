@@ -1,6 +1,6 @@
 # 「Linux日志」专辑知识归类（灵枢运维）
 
-> 来源：微信专辑「Linux日志」（灵枢运维，5 篇）
+> 来源：微信专辑「Linux日志」（灵枢运维，5 篇）+ 腾讯云开发者社区
 > 提取日期：2026-12-03
 > 归类原则：只保存与 YuchenOS 安装器/诊断模块直接相关的知识点
 
@@ -350,3 +350,188 @@ mpstat -P ALL 1 5   # 逐核 %steal
 - BIOS 关闭 Intel C-State（尤其 C6/C7）和 Spread Spectrum——超频/供电不稳服务器极易诱发 CPU 计时器漂移
 - NVMe 固件 bug 是软锁死高频原因——`lspci -vv` 确认 SATA/NVMe 控制器中断计数
 - 内核升级到 LTS 版本（6.6.x / 6.11.x）避开已知 softlockup 补丁缺陷
+
+---
+
+## 七、Linux 内存管理详解（腾讯云万字长文）
+
+> 来源：腾讯云开发者社区「万字长文，别再说你不懂Linux内存管理了」(https://cloud.tencent.com/developer/article/1775509)
+> 融入日期：2026-12-03
+> 关联：soft lockup 成因④「内存回收抖动」——理解 kswapd/kcompactd 高压行为前必须理解 buddy system 与 slab allocator
+
+### 7.1 虚拟地址空间
+
+每个进程拥有独立的 4GB（32位）虚拟地址空间（64位实际更大），分两部分：
+
+| 区域 | 地址范围 | 归属 | 说明 |
+|------|---------|------|------|
+| 用户空间 | 0 ~ 3GB | 进程私有 | 代码段、数据段、BSS、堆、栈、mmap |
+| 内核空间 | 3GB ~ 4GB | 所有进程共享 | 页表、slab、buddy、驱动缓冲 |
+
+> 进程切换时页表基址寄存器（CR3）切换，用户态访问内核空间地址会触发 #PF（缺页异常）。
+
+### 7.2 物理内存分区（ZONE）
+
+内核将物理内存按可达性分为三个 zone：
+
+| Zone | 范围 | 用途 | 限制原因 |
+|------|------|------|---------|
+| ZONE_DMA | 0 ~ 16MB | 老旧设备 DMA | ISA DMA 只能访问 16MB 以下 |
+| ZONE_NORMAL | 16MB ~ 896MB | 普通分配 | 直接映射区（direct mapping） |
+| ZONE_HIGHMEM | 896MB ~ 顶 | 大内存映射 | 需 kmap 临时映射才能访问 |
+
+64位系统基本不需要 ZONE_HIGHMEM（直接映射区可覆盖全部物理内存），但 32位系统 HIGHMEM 是瓶颈。
+
+### 7.3 进程内存区域
+
+```
+高地址 ┌──────────────┐
+       │   栈 (stack)  │ ← 向低地址增长
+       ├──────────────┤
+       │   mmap 区     │ ← 共享库、大文件映射
+       ├──────────────┤
+       │   堆 (heap)   │ ← 向高地址增长（brk/sbrk）
+       ├──────────────┤
+       │   BSS 段      │ ← 未初始化全局变量
+       ├──────────────┤
+       │   数据段       │ ← 已初始化全局变量
+       ├──────────────┤
+       │   代码段       │ ← 可执行代码（只读+可执行）
+低地址 └──────────────┘
+```
+
+| 段 | 内容 | 权限 | 来源 |
+|----|------|------|------|
+| 代码段 (.text) | 可执行指令 | R-X | ELF 文件 |
+| 数据段 (.data) | 已初始化全局/静态变量 | RW- | ELF 文件 |
+| BSS 段 (.bss) | 未初始化全局/静态变量 | RW- | 不占文件空间（运行时清零） |
+| 堆 | malloc/new 分配 | RW- | brk/sbrk/mmap |
+| 栈 | 函数调用栈帧 | RW- | 自动增长，默认 8MB |
+| mmap | 共享库、大文件 | RW- (共享) / RW- (私有) | mmap 系统调用 |
+
+### 7.4 内核空间内存区域
+
+```
+高地址 ┌──────────────────┐
+       │  fixmap          │ ← 编译期固定虚拟地址映射（APIC 等）
+       ├──────────────────┤
+       │  persistent kmap │ ← 长期映射 HIGHMEM 页（kmap()）
+       ├──────────────────┤
+       │  vmalloc 区      │ ← 非连续物理内存的连续虚拟地址
+       ├──────────────────┤
+       │  direct mapping  │ ← 物理内存直接映射（线性映射区）
+低地址 └──────────────────┘
+```
+
+| 区域 | 用途 | 特点 |
+|------|------|------|
+| direct mapping | 物理页帧 → 虚拟地址 1:1 映射 | 最快访问，覆盖 ZONE_NORMAL |
+| vmalloc | 非连续物理 → 连续虚拟 | 用于大块非连续分配（模块、vmap） |
+| persistent kmap | 长期映射 HIGHMEM 页 | kmap() / kunmap() |
+| fixmap | 编译期固定地址 | APIC、早期启动 |
+
+### 7.5 Buddy System（伙伴系统）★ 核心
+
+内核用伙伴系统管理物理页帧（order-0 = 4KB 粒度）。
+
+#### 核心思想
+
+- 物理内存按 2^n 大小分块（order 0~10，对应 4KB~4MB）
+- 每个 order 维护一个 free_area 链表（11 条链表）
+- 分配时从对应 order 的链表取；不够则向高 order「分裂」（split）
+- 释放时检查 buddy 是否也在链表上，是则合并（coalesce）
+
+```
+order 10 (4MB)  ──split──>  order 9 (2MB) × 2
+order 9  (2MB)  ──split──>  order 8 (1MB) × 2
+...
+order 1  (8KB)  ──split──>  order 0 (4KB) × 2
+```
+
+#### 分裂与合并
+
+```
+分配 order=2 (16KB)：
+  order 2 链表空 → 从 order 3 取一块 → 分裂为两块 order 2
+  → 一块入 order 2 链表，一块继续分裂
+  → 直到 order 2 有可用块
+
+释放 order=2 块：
+  检查 buddy（地址 XOR order 位）是否在 order 2 链表
+  → 在：合并成 order 3 块，检查 buddy 是否在 order 3 链表
+  → 不在：块入 order 2 链表
+```
+
+#### 关联 soft lockup 成因④
+
+kswapd 线程在 buddy system 上执行内存回收时：
+- 高 memory pressure → kswapd 反复扫描各 zone 的 free_area 链表
+- 分裂/合并操作持 zone->lock（自旋锁）
+- 大量 split/coalesce 操作集中在单核 → **spinlock contention → soft lockup 成因②**
+- kcompactd 规整内存（迁移碎片页）时也持 zone->lock → 同上
+
+**排查命令：**
+```bash
+# 看各 zone 空闲情况
+cat /proc/meminfo
+# 看 buddy 链表状态
+cat /proc/buddyinfo
+# 看 kswapd/kcompactd 活动
+vmstat 1 5   # si/so 列 > 0 表示活跃换页
+```
+
+### 7.6 Slab Allocator（slab 分配器）
+
+Buddy 以 4KB 为最小粒度，但内核频繁分配小对象（task_struct、inode、dentry 等）， slab 层负责小对象分配。
+
+#### 三层结构
+
+```
+slab（一个或多个连续的 page，由 buddy 分配）
+  └── kmem_cache（同类对象的 slab 池，如 task_struct_cachep）
+        └── object（单个对象，如一个 task_struct）
+```
+
+#### 三种状态链表
+
+| 链表 | 含义 | 操作 |
+|------|------|------|
+| slabs_full | slab 内所有 object 都在用 | 分配时跳过 |
+| slabs_partial | slab 内部分 object 在用 | 分配优先从这里取 |
+| slabs_empty | slab 内无 object 在用 | 释放 object 后先入这里 |
+
+#### 分配流程
+
+```
+kmalloc(size) → 选 kmem_cache（按 size 对齐）
+  → slabs_partial 取 object（有空闲但未全空）
+  → slabs_partial 空 → 从 slabs_empty 取 object
+  → slabs_empty 空 → 向 buddy 申请新 slab（order 按 object_size 对齐）
+  → 新 slab 拆出 object， slabs_full/partial/empty 重新分类
+```
+
+#### 关联 soft lockup 成因④
+
+- kmem_cache 分配持 kmem_cache->lock（自旋锁）
+- 高并发小对象分配（如大量 inode/dentry 创建）→ spinlock contention
+- slab 收缩（slabs_empty 回收到 buddy）也持锁 → 回收抖动
+
+### 7.7 kmalloc vs vmalloc
+
+| 特性 | kmalloc | vmalloc |
+|------|---------|--------|
+| 物理内存 | 连续 | 非连续 |
+| 虚拟地址 | 连续（direct mapping） | 连续（vmalloc 区） |
+| 大小限制 | 受 buddy 最大 order 限制（32位 ~4MB） | 受虚拟地址空间限制 |
+| 速度 | 快（direct mapping 直接访问） | 慢（需页表遍历） |
+| 用途 | 小型内核缓冲、skb、bio | 大块非连续分配、模块代码 |
+
+### 7.8 对 bootdiag 的价值
+
+| 知识点 | 融入位置 | 说明 |
+|--------|---------|------|
+| buddy 分裂持 zone->lock | SOFT_LOCKUP 成因② | `native_queued_spin_lock_slowpath` 栈帧可能来自 buddy 分裂 |
+| kswapd/kcompactd 高压 | SOFT_LOCKUP 成因④ | 线程名 kswapd/kcompactd → ④内存回收抖动 |
+| slab 分配持锁 | SOFT_LOCKUP 成因② | 高频小对象分配触发 spinlock contention |
+| `cat /proc/buddyinfo` | advise 排查路径 | 直接查看 buddy 链表碎片化程度 |
+| `vmstat si/so` | advise 排查路径 | 判断换页活动是否活跃 |
