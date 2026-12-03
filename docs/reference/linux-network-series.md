@@ -1,6 +1,6 @@
 # 「Linux（网络）」专辑知识归类（CodeYP2019 + 一口吃懂硬件）
 
-> 来源：微信专辑「Linux（网络）」（CodeYP2019，14 讲）+ 微信公众号「一口吃懂硬件」
+> 来源：微信专辑「Linux（网络）」（CodeYP2019，14 讲）+ 微信公众号「一口吃懂硬件」系列文章
 > 提取日期：2026-12-03
 > 归类原则：只保存与 YuchenOS 安装器/诊断模块直接相关的知识点
 > 注意：CodeYP2019 专辑 API 分页 broken（offset 无效），只拿到前 10 讲标题，第 11-14 讲需微信客户端查看
@@ -1132,3 +1132,632 @@ of_reserved_mem_device_release(dev);
 | dma_alloc_coherent 配对释放 | `core/install.py` lsm_preflight | 资源获取/释放必须配对，与锁的获取/释放同理 |
 | CMA 区域大小配置 | `core/software_sync.py` 关键包识别 | 类似「关键包预留 vs 普通包动态」的资源分级 |
 | 设备树 memory-region 关联 | `core/peripheral.py` VID:PID 匹配 | 设备树属性绑定 ↔ USB 设备匹配的逻辑类比 |
+
+---
+
+## 16. 内核位操作宏（来源：一口吃懂硬件）
+
+操作寄存器时不要手写 `1 << n`，内核已提供标准宏（`<linux/bitfield.h>`、`<linux/bitops.h>`）。
+
+### BIT — 单bit置1
+
+```c
+#define BIT(nr)  (UL(1) << (nr))
+```
+
+| 表达式 | 二进制结果 |
+|--------|-----------|
+| `BIT(0)` | 0000 0001 |
+| `BIT(3)` | 0000 1000 |
+| `BIT(7)` | 1000 0000 |
+
+```c
+#define CTRL_ENABLE  BIT(0)
+#define CTRL_RESET   BIT(1)
+#define CTRL_IRQ_EN  BIT(5)
+
+reg |= CTRL_ENABLE;      // 置位
+reg &= ~CTRL_RESET;      // 清位
+
+// 判断标志位
+if (flags & FLAG_ERROR) { ... }
+```
+
+### GENMASK — 连续多位置1
+
+```c
+GENMASK(7, 4)   // 位号 76543210 → 11110000 (0xF0)
+```
+
+### FIELD_GET — 从寄存器提取字段（自动右移）
+
+```c
+// 手写版：val = (reg & MY_FIELD_MASK) >> MY_FIELD_SHIFT;
+// 宏版：无需关心 shift
+u32 current_speed = FIELD_GET(REG_CONTROL_SPEED_MASK, reg_val);
+```
+
+### FIELD_PREP — 向寄存器写入字段（自动左移）
+
+```c
+// 手写版：reg |= (val << MY_FIELD_SHIFT) & MY_FIELD_MASK;
+// 宏版：自动左移并掩码
+reg_val |= FIELD_PREP(REG_CONTROL_SPEED_MASK, new_speed);
+```
+
+### 完整示例
+
+```c
+#define REG_CONTROL_SPEED_MASK  GENMASK(7, 4)   // 定义位 [7:4]
+
+void update_speed(void __iomem *reg_addr, u32 new_speed) {
+    u32 reg_val = readl(reg_addr);
+    u32 current_speed = FIELD_GET(REG_CONTROL_SPEED_MASK, reg_val);
+    reg_val &= ~REG_CONTROL_SPEED_MASK;                       // 清除旧位
+    reg_val |= FIELD_PREP(REG_CONTROL_SPEED_MASK, new_speed); // 填入新位
+    writel(reg_val, reg_addr);
+}
+```
+
+### 与 YuchenOS 的关联
+
+| 位操作知识点 | 项目融入 | 说明 |
+|-------------|---------|------|
+| 置位/清位标准写法 | `core/bootdiag.py` 日志解析 | 类似从日志行中提取位标志字段的掩码操作 |
+| FIELD_GET 自动移位 | `core/payloadcheck.py` superblock 解析 | struct 偏移读取 ↔ 位域提取的「自动定位」思想相同 |
+| GENMASK 连续位定义 | `core/vuln_guard.py` 版本判定 | 版本号位段定义 ↔ 连续位段掩码的定义方式 |
+| 宏封装避免手算 shift | `core/irqdiag.py` 尾列解析 | 把易错的手工偏移收敛到单一宏，降低出错面 |
+
+---
+
+## 17. Regmap 寄存器映射 API（来源：一口吃懂硬件）
+
+regmap 是 Linux 内核的**寄存器访问通用抽象层**：统一 I2C/SPI/MMIO 等不同总线的寄存器读写，内置缓存与锁。
+
+### 为什么需要 regmap
+
+| 无 regmap | 有 regmap |
+|-----------|-----------|
+| I2C 驱动调 `i2c_transfer`，SPI 驱动调 `spi_sync`，逻辑重复 | 统一 API `regmap_read/write`，与总线无关 |
+| 频繁读硬件寄存器效率低 | 内存缓存副本，读取不走总线 |
+| 手动处理并发锁 | 内置互斥锁/自旋锁 |
+
+### 核心 API
+
+| 函数 | 作用 |
+|------|------|
+| `regmap_read(map, reg, &val)` | 读寄存器 |
+| `regmap_write(map, reg, val)` | 写寄存器 |
+| `regmap_update_bits(map, reg, mask, val)` | **最常用**：Read-Modify-Write 改特定位 |
+| `regmap_bulk_read(map, reg, val, count)` | 批量读 |
+| `regcache_cache_bypass(map, enable)` | 绕过缓存直读（audio 等时序敏感场景） |
+
+### struct regmap_config 关键字段
+
+| 字段 | 作用 |
+|------|------|
+| `reg_bits` / `val_bits` | 寄存器地址位宽 / 值位宽 |
+| `reg_stride` | 地址步长（0x0,0x4,0x8... 时为 4） |
+| `volatile_reg()` | 值随硬件自动变的寄存器（状态位/FIFO），不缓存 |
+| `precious_reg()` | 读取有副作用（读后清零），debugfs 跳过 |
+| `cache_type` | `REGCACHE_RBTREE`（红黑树）/ `REGCACHE_FLAT`（数组） |
+| `read_flag_mask` / `write_flag_mask` | SPI 设备地址最高位 flag 自动处理 |
+| `fast_io` | MMIO 快总线改用自旋锁 |
+| `reg_defaults` | 寄存器复位默认值 |
+| `disable_locking` | 上层已有锁保护时减少开销 |
+
+### 初始化
+
+```c
+data->regmap = devm_regmap_init_i2c(client, &my_regmap_config);  // I2C
+data->regmap = devm_regmap_init_spi(dev, &config);               // SPI
+data->regmap = devm_regmap_init_mmio(dev, regs, &config);        // MMIO
+```
+
+### 驱动 Demo要点
+
+```c
+static bool my_sensor_volatile_reg(struct device *dev, unsigned int reg) {
+    switch (reg) {
+    case MY_SENSOR_REG_ID:      // ID 随硬件变 → volatile 不缓存
+    case MY_SENSOR_REG_DATA:    // 数据寄存器 → volatile
+        return true;
+    default:
+        return false;
+    }
+}
+
+static const struct regmap_config my_regmap_config = {
+    .name = "my_sensor_regmap",
+    .reg_bits = 8, .val_bits = 8,
+    .max_register = 0x02,
+    .cache_type = REGCACHE_RBTREE,
+    .volatile_reg = my_sensor_volatile_reg,
+};
+
+// probe 中
+data->regmap = devm_regmap_init_i2c(client, &my_regmap_config);
+regmap_read(data->regmap, MY_SENSOR_REG_ID, &val);
+regmap_update_bits(data->regmap, MY_SENSOR_REG_CTRL, 0x01, 0x01);  // 只改第0位
+```
+
+### 常见坑
+
+| 坑 | 表现 | 后果 |
+|----|------|------|
+| volatile 寄存器设了缓存 | 读到旧值 | 状态位永远"正常" |
+| precious 寄存器没标记 | debugfs 读取触发副作用 | 读后清零的寄存器被读坏 |
+| 休眠唤醒后不同步缓存 | regcache_sync 缺失 | 寄存器状态与实际不符 |
+| 缓存 bypass 忘恢复 | 后续读都不走缓存 | 性能退化 |
+
+### 与 YuchenOS 的关联
+
+| Regmap 知识点 | 项目融入 | 说明 |
+|--------------|---------|------|
+| 统一抽象层屏蔽底层差异 | `core/network.py` mirror 探测 | MediaSource 枚举统一不同来源（本地/远程）的访问接口 |
+| volatile/precious 分级 | `core/bootdiag.py` 日志行分类 | 「随硬件变」vs「读取有副作用」的字段分级思想相同 |
+| 内置锁保证原子性 | `core/partitioning.py` execute 护栏 | 并发访问保护由框架层统一处理 |
+| 缓存 + 一键同步恢复 | `core/auto_update.py` 清理后重建状态 | 状态副本 + 恢复同步的模式相同 |
+| Read-Modify-Write 改特定位 | `core/shirudo.py` 就绪度位检查 | 掩码修改特定位而不影响其他位 |
+
+---
+
+## 18. SPI 总线协议（来源：一口吃懂硬件）
+
+> 补充第 13 节：13 节讲内核 SPI 子系统框架，本节讲协议本身。
+
+### 四根信号线
+
+| 信号 | 方向 | 说明 |
+|------|------|------|
+| MOSI | Master → Slave | 主出从入 |
+| MISO | Master ← Slave | 主入从出 |
+| SCLK | Master 产生 | 时钟 |
+| SS/CS | Master 控制 | 片选 |
+
+### CPOL / CPHA 时序
+
+- **CPOL（时钟极性）**：时钟空闲时的电平（0=低，1=高）
+- **CPHA（时钟相位）**：在时钟第几个边沿采样（0=第一个边沿，1=第二个边沿）
+
+| 模式 | CPOL | CPHA | 空闲电平 | 采样边沿 |
+|------|------|------|---------|---------|
+| 模式0 | 0 | 0 | 低 | 第一个边沿（上升沿） |
+| 模式1 | 0 | 1 | 低 | 第二个边沿（下降沿） |
+| 模式2 | 1 | 0 | 高 | 第一个边沿（下降沿） |
+| 模式3 | 1 | 1 | 高 | 第二个边沿（上升沿） |
+
+**注意：** CPHA=0 是"前边沿"、CPHA=1 是"后边沿"，但具体上升/下降沿由 CPOL 决定，不能脱离 CPOL 说"CPHA=0 就是上升沿"。
+
+### 通信机制：边发边收
+
+主机和从机各有一个移位寄存器，每来一个 SCLK：
+- 主机发 1 bit（MOSI）
+- 从机发 1 bit（MISO）
+- 双方同时各收 1 bit
+
+**严格"边发边收"**——从机没准备好时返回的是垃圾数据。读取寄存器的经典时序：
+
+```
+MOSI:  [寄存器地址] [dummy]
+MISO:  [无效/垃圾]  [数据]
+```
+
+第一个字节主机发地址、从机还没准备好返回垃圾；第二个字节主机发 dummy、从机返回寄存器值。
+
+### 与 YuchenOS 的关联
+
+| SPI 协议知识点 | 项目融入 | 说明 |
+|--------------|---------|------|
+| 从机"未就绪返回垃圾" | `core/payloadcheck.py` 载荷校验 | 首次读取可能是无效数据，需 dummy 周期对齐 |
+| 模式由 CPOL+CPHA 共同决定 | `core/bootdiag.py` 健康度判定 | 单一参数不能脱离上下文判定，需组合判定 |
+| 移位寄存器逐 bit 同步 | `core/irqdiag.py` 快照 delta | 逐拍推进的采样机制 ↔ 两次快照逐步比对 |
+| 片选独占总线 | `core/partitioning.py` 总线锁 | CS 拉低即独占，类似 io_mutex 互斥 |
+
+---
+
+## 19. 延迟函数选择：原子上下文 vs 进程上下文（来源：一口吃懂硬件）
+
+选错延迟函数会导致性能下降甚至崩溃，**最关键的区分点是能否睡眠**。
+
+### 两条铁律
+
+| 上下文 | 能否睡眠 | 必须用 |
+|--------|---------|--------|
+| **原子上下文**（ISR、自旋锁内、softirq） | 禁止 | 忙等待（Busy-waiting）：`udelay`/`mdelay`/`ndelay`，消耗 CPU 循环计时，不让出 CPU |
+| **进程上下文**（内核线程、read/write、无锁） | 允许 | 睡眠延迟：`msleep`/`ssleep`/`usleep_range`，CPU 可去做别的事 |
+
+### usleep_range 的区间设计
+
+```c
+usleep_range(unsigned long min, unsigned long max)
+```
+
+内核保证至少延迟 min，但可能在 min~max 之间任意时刻唤醒。**区间设计是为了优化 CPU 效率，减少不必要的中断**——硬件等待时间本来就有 ±抖动，与其精确睡眠再被唤醒，不如给一个区间让内核合并中断。
+
+### 选择原则
+
+- 原子上下文：忙等待（短延时，CPU 空转代价可接受）
+- 进程上下文：优先睡眠（让出 CPU）
+- 硬件手册给的等待时间本身有抖动：`usleep_range(min, max)` 优于精确 `usleep`
+
+### 与 YuchenOS 的关联
+
+| 延迟知识点 | 项目融入 | 说明 |
+|-----------|---------|------|
+| 原子/进程上下文区分 | `core/bootdiag.py` 诊断规则 | 不同执行上下文的约束不同，诊断规则也要区分 |
+| 忙等待 vs 睡眠 | `core/install.py` 执行等待 | 安装流程（进程上下文）可用睡眠等待，UI 线程不可阻塞 |
+| 区间睡眠合并中断 | `core/auto_update.py` 清理节奏 | 区间化调度 ↔ 批量合并清理的思想相同 |
+| 上下文约束是第一判据 | `core/shirudo.py` 就绪检查 | 执行环境决定可用手段，约束先于实现 |
+
+---
+
+## 20. Syscon 系统控制器共享寄存器（来源：一口吃懂硬件）
+
+### 为什么需要 syscon
+
+SoC 里有一堆"杂碎"寄存器不属于任何特定控制器：
+- 引脚复用选择（Muxing）
+- 时钟源选择/分频
+- 电源域开关
+- 某些 IP 核的复位位
+
+**痛点：** 散落在各驱动里会导致 `ioremap` 冲突、代码混乱难维护。
+
+### syscon 的解法
+
+把这些公共寄存器抽象为单一共享对象，**与 Regmap 配合**：
+- 设备树定义节点，compatible 带 `"syscon"`
+- regmap 负责锁、原子性、缓存，保障多驱动并发安全
+- 驱动通过 API 获取 syscon 指针后直接读写
+
+### 设备树定义与引用
+
+```
+sysctrl: system-controller@10000000 {
+    compatible = "syscon", "simple-mfd";
+    reg = <0x10000000 0x1000>;
+};
+
+my_device {
+    syscon-ctrl = <&sysctrl>;   // 引用 sysctrl 节点
+};
+```
+
+### API
+
+```c
+// 按 phandle 属性获取
+struct regmap *map = syscon_regmap_lookup_by_phandle(dev->of_node, "syscon-ctrl");
+// 按 compatible 获取
+struct regmap *map = syscon_regmap_lookup_by_compatible("rockchip,rk3399-syscon");
+
+regmap_update_bits(map, 0x04, 0x01, 0x01);   // 0x04 偏移处第 0 位置 1
+```
+
+### 常见坑
+
+| 坑 | 表现 | 后果 |
+|----|------|------|
+| 直接 ioremap 公共寄存器 | 多个驱动映射冲突 | 寄存器操作互相踩踏 |
+| 驱动忘记引用 syscon 节点 | 拿不到 map | 配置引脚/时钟失败 |
+| 多个驱动并发写同一 syscon 寄存器 | 无 regmap 锁保护 | 竞态导致配置错乱 |
+
+### 与 YuchenOS 的关联
+
+| Syscon 知识点 | 项目融入 | 说明 |
+|--------------|---------|------|
+| 公共资源单一入口 | `core/peripheral_db.py` 内置外设库 | 共享资源统一管理，避免散落重复 |
+| 多消费者安全访问 | `core/hardware.py` 磁盘探测 | 多模块访问同一设备表需统一入口 |
+| phandle 引用而非硬编码地址 | `core/network.py` mirror 配置 | 引用关系外置（配置），代码不硬编码 |
+| regmap 锁保护并发 | `core/partitioning.py` execute 护栏复检 | 并发写共享状态必须框架级保护 |
+
+---
+
+## 21. KFIFO 无锁环形缓冲区（来源：一口吃懂硬件）
+
+kfifo（`<linux/kfifo.h>`）是轻量级 FIFO 环形缓冲区，专为**单生产者-单消费者**场景设计，无锁实现。
+
+### 核心数据结构
+
+```c
+struct __kfifo {
+    unsigned int in;      // 写入位置索引（累加值）
+    unsigned int out;     // 读取位置索引（累加值）
+    unsigned int mask;    // size - 1（位与运算取模）
+    unsigned int esize;   // 每个元素大小
+    void *data;           // 缓冲区指针
+};
+```
+
+- 已用空间：`in - out`
+- 剩余空间：`capacity - (in - out)`
+- 写入定位：`in & mask`　读取定位：`out & mask`
+
+### API
+
+| 宏 | 作用 |
+|----|------|
+| `DEFINE_KFIFO(fifo, type, size)` | 编译时静态定义初始化 |
+| `kfifo_init(fifo, buffer, size)` | 用外部 buffer 初始化 |
+| `kfifo_alloc(fifo, size, gfp)` | 运行时动态分配 |
+| `kfifo_free(fifo)` | 释放动态内存 |
+| `kfifo_put(fifo, val)` / `kfifo_in(fifo, buf, n)` | 写入 |
+| `kfifo_get(fifo, val)` / `kfifo_out(fifo, buf, n)` | 读取 |
+| `kfifo_avail(fifo)` | 剩余空间 |
+| `kfifo_is_full` / `kfifo_is_empty` | 满/空判断 |
+
+### 源码要点
+
+- **大小必须是 2 的幂**：`__kfifo_init` 中 `rounddown_pow_of_two` 降级；`__kfifo_alloc` 中 `roundup_pow_of_two` 升级——"索引回绕"技巧只在 2 的幂下成立
+- **写入绕回**：先写末尾，不够回到开头（`kfifo_copy_in` 分两段 memcpy）
+- **`smp_wmb()` 内存屏障**：递增索引前确保数据写入对消费者可见
+
+### 与 YuchenOS 的关联
+
+| KFIFO 知识点 | 项目融入 | 说明 |
+|-------------|---------|------|
+| 单生产者单消费者无锁 | `core/bootdiag.py` 诊断队列 | 诊断结果生产者/消费者分离的环形队列 |
+| 2 的幂 + 位与取模 | `core/payloadcheck.py` 偏移计算 | 幂对齐的取模优化思想 |
+| 环形绕回分段拷贝 | `core/irqdiag.py` 快照拼接 | 跨边界数据的分段处理逻辑 |
+| 索引累加 + 掩码定位 | `core/kernel_sync.py` 版本链 | 累加序 + 掩码定位 ↔ 版本列表滚动 |
+| 内存屏障保证可见性 | `core/auto_update.py` 清理顺序 | 操作顺序对下游可见性的保证 |
+
+---
+
+## 22. 内核内存分配函数对比（来源：一口吃懂硬件）
+
+| 函数 | 物理地址 | 常用大小 | 中断上下文安全 | 特点 |
+|------|---------|---------|--------------|------|
+| `kmalloc` | **连续** | 小内存（<128KB） | 取决于 GFP 标志 | 基于 Slab/Slub，速度最快 |
+| `kzalloc` | 连续 | 小内存 | 取决于 GFP 标志 | 同 kmalloc，**自动清零**（防信息泄露） |
+| `vmalloc` | **不连续** | 大内存 | 否（睡眠） | 页表重映射离散页，有重映射开销 |
+| `alloc_pages` | 连续 | 按页（2^order） | 取决于 GFP 标志 | Buddy System 底层页级分配器 |
+| `dma_alloc_coherent` | 连续 | 按 DMA 需求 | 否 | DMA 专用，提供 CPU/DMA 一致性映射 |
+
+### GFP 标志
+
+| 标志 | 行为 | 使用场景 |
+|------|------|---------|
+| `GFP_KERNEL` | 可能睡眠等空闲页 | 进程上下文首选 |
+| `GFP_ATOMIC` | 绝不睡眠 | 中断/自旋锁内 |
+
+### 分配机制链
+
+- `kmalloc` → Slab/Slub 内存池（避免小分配碎片）
+- `vmalloc` → Buddy 多次申请单页 + 页表构建连续虚拟映射
+- `alloc_pages` → 直接 Buddy System，order=2 分配 4 页
+- `dma_alloc_coherent` → CMA 连续物理 + Cache 一致性映射
+
+### 与 YuchenOS 的关联
+
+| 内存分配知识点 | 项目融入 | 说明 |
+|--------------|---------|------|
+| 连续 vs 非连续的取舍 | `core/bootdiag.py` 资源诊断 | 大块连续难申请 ↔ 引导阶段连续资源需求 |
+| GFP_KERNEL vs GFP_ATOMIC | `core/install.py` 执行上下文 | 睡眠/非睡眠选择 ↔ 安装流程上下文约束 |
+| kzalloc 自动清零 | `core/auto_update.py` 状态初始化 | 清零防残留 ↔ 更新后状态重建 |
+| CMA 平时借出关键时刻收回 | `core/software_sync.py` 关键包 | 资源分级借用/归还的调度思想 |
+| 碎片化导致大块申请失败 | `core/vuln_guard.py` 版本判定 | 碎片累积效应 ↔ 旧版本累积风险判定 |
+
+---
+
+## 23. 内核日志打印函数（来源：一口吃懂硬件）
+
+### 函数族选择
+
+| 场景 | 首选 | 说明 |
+|------|------|------|
+| 通用内核代码 | `pr_info()` / `pr_err()` | printk 的便捷封装，自动带级别 |
+| 有 `struct device` 的驱动 | `dev_info()` / `dev_err()` | 日志带设备名，区分多实例 |
+| 特殊级别/底层调试 | `printk(KERN_xxx)` | 显式指定级别 |
+
+### 8 级日志级别（数字越小优先级越高）
+
+| 级别 | 宏 | 典型用途 |
+|------|-----|---------|
+| 0 | KERN_EMERG | 系统不可用 |
+| 1 | KERN_ALERT | 必须立即处理 |
+| 2 | KERN_CRIT | 严重硬件/内核异常 |
+| 3 | KERN_ERR | 驱动初始化失败 |
+| 4 | KERN_WARNING | 配置异常、用默认值 |
+| 5 | KERN_NOTICE | 重要状态变化 |
+| 6 | KERN_INFO | 设备初始化完成 |
+| 7 | KERN_DEBUG | 寄存器值、流程跟踪 |
+
+`printk(KERN_ERR "...")` ≡ `pr_err("...")`，推荐后者更简洁。
+
+### 实用接口
+
+| 接口 | 用途 |
+|------|------|
+| `pr_err_ratelimited()` / `dev_warn_ratelimited()` | 限频日志——中断/高频路径反复打印会拖垮实时性 |
+| `pr_warn_once()` / `dev_err_once()` | 只打印一次——异常只需报告一次 |
+| `dev_dbg()` + Dynamic Debug | 运行时按需开启调试，免重编译：`echo 'file my_sensor.c +p' > /proc/dynamic_debug/control` |
+
+### 驱动示例
+
+```c
+dev_info(&client->dev, "probe start\n");
+ret = i2c_smbus_read_byte_data(client, 0x00);
+if (ret < 0) {
+    dev_err(&client->dev, "failed to read chip ID: %d\n", ret);
+    return ret;
+}
+dev_dbg(&client->dev, "chip ID = 0x%x\n", ret);
+```
+
+日志带设备标识（`sensor 2-001a:`），可区分不同总线/地址的实例。
+
+### 与 YuchenOS 的关联
+
+| 日志知识点 | 项目融入 | 说明 |
+|-----------|---------|------|
+| dev_* 带设备标识 | `core/bootdiag.py` 五档健康度 | 每条结论指回日志行号 + 设备标识 |
+| 级别分级（数字越小越优先） | `core/bootdiag.py` hard/soft 告警 | 严重度分级 ↔ OOM_KILL 为 soft 告警的反误判设计 |
+| ratelimited 防刷屏 | `core/irqdiag.py` 饱和判定 | 高频路径限频 ↔ 两次快照 delta 防误报 |
+| once 只报一次 | `core/shirudo.py` 就绪度 | 同一结论不重复报告 |
+| Dynamic Debug 运行时开关 | `core/lsmcheck.py` 检查 | 诊断深度按需调，免重编译 |
+
+---
+
+## 24. platform_set_drvdata 设备数据管理（来源：一口吃懂硬件）
+
+### 为什么放弃全局变量
+
+```c
+static int xxx_probe(struct platform_device *pdev) {
+    struct my_dev *my_dev = devm_kzalloc(&pdev->dev, sizeof(*my_dev), GFP_KERNEL);
+    platform_set_drvdata(pdev, my_dev);       // 保存
+}
+int xxx_remove(struct platform_device *pdev) {
+    struct my_dev *key_dev = platform_get_drvdata(pdev);  // 获取
+}
+```
+
+| 全局变量的问题 | set_drvdata 的优势 |
+|--------------|------------------|
+| 多实例设备（两个 SPI 控制器/两个温度传感器）共用同一全局变量 → 数据混乱、竞态 | 每个设备实例独立结构体，天然隔离 |
+| 逻辑依赖外部状态，模块化差 | 每个 platform_device 带"私有成员"，松散的面向对象 |
+| 非标准做法 | LDDM 标准化 API，内核开发者一眼看懂 |
+
+### 结论
+
+**除非确信驱动永远只有一个实例且不支持热插拔，否则永远用 set_drvdata 绑定私有数据。** 每个总线都有类似函数（i2c 用 `i2c_set_clientdata`，platform 用 `platform_set_drvdata`）。
+
+### 与 YuchenOS 的关联
+
+| set_drvdata 知识点 | 项目融入 | 说明 |
+|------------------|---------|------|
+| 实例数据隔离防竞态 | `core/hardware.py` 磁盘实例 | 每块盘独立状态对象，不共享可变全局 |
+| 私有数据随设备生命周期 | `core/wizard.py` 状态缓存 | 阶段状态绑定向导实例，remove 即清理 |
+| 标准化 API 降低理解成本 | `core/partitioning.py` 计划对象 | 计划状态绑定执行上下文 |
+| 热插拔支持 | `core/peripheral.py` 外设探测 | 设备增减时数据结构随生命周期管理 |
+
+---
+
+## 25. RTC 子系统框架（来源：一口吃懂硬件）
+
+### 三层架构
+
+| 层 | 职责 |
+|----|------|
+| RTC 设备驱动 | 与特定芯片通信，实现标准操作集（读/设时间、闹钟、周期中断） |
+| RTC 核心 | 统一 API 给内核服务（系统时间同步）和用户空间，路由注册/注销 |
+| RTC 类设备 | sysfs 节点（/sys/class/rtc/rtc0）+ 字符设备（/dev/rtc0） |
+
+### 核心结构体
+
+| 结构体 | 作用 |
+|--------|------|
+| `struct rtc_device` | 一个 RTC 设备：`ops`（操作集）、`ops_lock`（保护 ops）、`irq_lock`、`irq_queue`（阻塞 read 直到中断）、三种定时器（aie/uie/pie） |
+| `struct rtc_class_ops` | 操作回调集：`read_time`/`set_time`/`read_alarm`/`set_alarm`/`alarm_irq_enable`/`ioctl`/`proc` |
+| `struct rtc_time` | 时间字段：tm_sec/min/hour/mday/mon(0~11)/year(自1900)/wday(0=周日)/yday/isdst |
+| `struct rtc_wkalrm` | 闹钟：enabled + pending + time |
+
+### 三种中断模式
+
+| 模式 | 含义 |
+|------|------|
+| AIE | Alarm Interrupt——单次定时闹钟中断 |
+| UIE | Update Interrupt——每秒更新中断（部分硬件不支持，`uie_unsupported=1`） |
+| PIE | Periodic Interrupt——周期定时中断（hrtimer 模拟） |
+
+### API
+
+| 函数 | 作用 |
+|------|------|
+| `devm_rtc_allocate_device(dev)` | 分配 RTC 设备 |
+| `rtc_register_device(rtc)` | 注册到核心 |
+| `devm_rtc_device_register(...)` | 分配+注册一步封装 |
+| `rtc_update_irq(rtc, num, events)` | 上报中断事件（闹钟到期/周期/秒更新） |
+
+### 与 YuchenOS 的关联
+
+| RTC 知识点 | 项目融入 | 说明 |
+|-----------|---------|------|
+| 三层抽象（驱动/核心/类设备） | `core/wizard.py` 状态机分层 | 驱动/核心/UI 三层分离，各司其职 |
+| ops 回调集统一接口 | `core/bootdiag.py` STAGE_RULES | 操作集注册 ↔ 阶段规则注册 |
+| uie_unsupported 硬件能力声明 | `core/lsmcheck.py` 能力检查 | 硬件不支持时显式声明而非静默失败 |
+| 中断上报解耦驱动与核心 | `core/irqdiag.py` 中断统计 | 上报机制解耦生产者与消费者 |
+| range_min/range_max 边界声明 | `core/vuln_guard.py` 版本边界 | 有效区间声明 ↔ 修复版本边界 |
+
+---
+
+## 26. RTC 驱动实战：PCF8563（来源：一口吃懂硬件）
+
+> 第 25 节讲框架，本节看真实驱动如何组合 I2C 子系统 + RTC 子系统。
+
+### 装载注册
+
+```c
+static const struct i2c_device_id pcf8563_id[] = {
+    { "pcf8563", 0 }, { "rtc8564", 0 }, { }
+};
+static const struct of_device_id pcf8563_of_match[] = {
+    { .compatible = "nxp,pcf8563" },
+    { .compatible = "epson,rtc8564" },
+    { .compatible = "microcrystal,rv8564" }, { }
+};
+module_i2c_driver(pcf8563_driver);
+```
+
+### probe 五步
+
+1. `i2c_check_functionality` 检查适配器能力
+2. `devm_kzalloc` 分配设备结构体 + `i2c_set_clientdata` 保存
+3. 清标志位关中断（写 ST2 寄存器）
+4. `devm_rtc_allocate_device` + 设置 `ops`、`uie_unsupported=1`、时间范围 2000~2099
+5. `devm_request_threaded_irq`（共享、低电平触发、oneshot 线程中断）+ `rtc_register_device`
+
+### 时间设置：BCD 码转换
+
+PCF8563 寄存器存 BCD 值，必须 `bin2bcd` 转换：
+
+```c
+buf[PCF8563_REG_SC] = bin2bcd(tm->tm_sec);
+buf[PCF8563_REG_MN] = bin2bcd(tm->tm_min);
+buf[PCF8563_REG_MO] = bin2bcd(tm->tm_mon + 1);   // month 1~12
+buf[PCF8563_REG_YR] = bin2bcd(tm->tm_year - 100);
+buf[PCF8563_REG_DW] = tm->tm_wday & 0x07;
+pcf8563_write_block_data(client, PCF8563_REG_SC, 9 - PCF8563_REG_SC, buf + PCF8563_REG_SC);
+```
+
+### 闹钟不支持秒的处理
+
+PCF8563 闹钟只有分钟精度，秒非零时向上取整到下一分钟：
+
+```c
+if (tm->time.tm_sec) {
+    time64_t alarm_time = rtc_tm_to_time64(&tm->time);
+    alarm_time += 60 - tm->time.tm_sec;      // 进到下一分钟
+    rtc_time64_to_tm(alarm_time, &tm->time);
+}
+```
+
+### 中断处理
+
+```
+硬件中断 → 读 ST2 判断 AF 标志 → rtc_update_irq 上报 → 清 AF + 重使能 AIE
+```
+
+### I2C 读写两消息模式
+
+```c
+struct i2c_msg msgs[] = {
+    { .addr = client->addr, .len = 1, .buf = &reg },        // msg1: 发寄存器地址
+    { .addr = client->addr, .flags = I2C_M_RD, .len = length, .buf = buf },  // msg2: 读值
+};
+i2c_transfer(client->adapter, msgs, 2);
+```
+
+写用 `i2c_master_send` 逐字节发（地址+值）。
+
+### 与 YuchenOS 的关联
+
+| PCF8563 实战知识点 | 项目融入 | 说明 |
+|------------------|---------|------|
+| probe 五步标准流程 | `core/install.py` lsm_preflight | 能力检查→分配→初始化→注册的标准顺序 |
+| BCD/二进制格式转换 | `core/payloadcheck.py` struct 解析 | 硬件存储格式与逻辑格式必须显式转换 |
+| 硬件精度限制显式补偿 | `core/bootdiag.py` DEGRADED 判定 | 闹钟无秒→取整补偿 ↔ 能力受限时的显式降级 |
+| 中断标志读-判-清-重使能 | `core/irqdiag.py` 中断处理 | 中断处理的标准四步闭环 |
+| 两消息 I2C 事务 | `core/network.py` chunk 下载 | 地址+数据分离的两段式事务 ↔ 协议头+载荷 |
