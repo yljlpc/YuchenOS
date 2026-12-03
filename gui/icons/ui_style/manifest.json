@@ -1,6 +1,6 @@
 {
   "generated_at": "2026-12-03T09:53:17.902922",
-  "count": 3,
+  "count": 14,
   "icons": [
     {
       "id": "print",
@@ -33,6 +33,138 @@
       "colors": {
         "c1": "#4ECDC4",
         "c2": "#44A08D"
+      },
+      "source": "yuchenos-icons",
+      "license": "YuchenOS Internal"
+    },
+    {
+      "id": "printer",
+      "file": "printer.svg",
+      "label": "printer",
+      "palette": "advanced",
+      "colors": {
+        "c1": "#a18cd1",
+        "c2": "#fbc2eb"
+      },
+      "source": "yuchenos-icons",
+      "license": "YuchenOS Internal"
+    },
+    {
+      "id": "camera",
+      "file": "camera.svg",
+      "label": "camera",
+      "palette": "disk",
+      "colors": {
+        "c1": "#F093FB",
+        "c2": "#F5576C"
+      },
+      "source": "yuchenos-icons",
+      "license": "YuchenOS Internal"
+    },
+    {
+      "id": "music",
+      "file": "music.svg",
+      "label": "music",
+      "palette": "install",
+      "colors": {
+        "c1": "#ffecd2",
+        "c2": "#fcb69f"
+      },
+      "source": "yuchenos-icons",
+      "license": "YuchenOS Internal"
+    },
+    {
+      "id": "file-text",
+      "file": "file-text.svg",
+      "label": "file-text",
+      "palette": "language",
+      "colors": {
+        "c1": "#4ECDC4",
+        "c2": "#44A08D"
+      },
+      "source": "yuchenos-icons",
+      "license": "YuchenOS Internal"
+    },
+    {
+      "id": "folder",
+      "file": "folder.svg",
+      "label": "folder",
+      "palette": "peripheral",
+      "colors": {
+        "c1": "#84fab0",
+        "c2": "#8fd3f4"
+      },
+      "source": "yuchenos-icons",
+      "license": "YuchenOS Internal"
+    },
+    {
+      "id": "trash",
+      "file": "trash.svg",
+      "label": "trash",
+      "palette": "done",
+      "colors": {
+        "c1": "#11998e",
+        "c2": "#38ef7d"
+      },
+      "source": "yuchenos-icons",
+      "license": "YuchenOS Internal"
+    },
+    {
+      "id": "settings",
+      "file": "settings.svg",
+      "label": "settings",
+      "palette": "advanced",
+      "colors": {
+        "c1": "#a18cd1",
+        "c2": "#fbc2eb"
+      },
+      "source": "yuchenos-icons",
+      "license": "YuchenOS Internal"
+    },
+    {
+      "id": "clock",
+      "file": "clock.svg",
+      "label": "clock",
+      "palette": "keyboard",
+      "colors": {
+        "c1": "#667eea",
+        "c2": "#764ba2"
+      },
+      "source": "yuchenos-icons",
+      "license": "YuchenOS Internal"
+    },
+    {
+      "id": "image",
+      "file": "image.svg",
+      "label": "image",
+      "palette": "mirror",
+      "colors": {
+        "c1": "#4facfe",
+        "c2": "#00f2fe"
+      },
+      "source": "yuchenos-icons",
+      "license": "YuchenOS Internal"
+    },
+    {
+      "id": "video",
+      "file": "video.svg",
+      "label": "video",
+      "palette": "welcome",
+      "colors": {
+        "c1": "#FF6B6B",
+        "c2": "#EE5A5A"
+      },
+      "source": "yuchenos-icons",
+      "license": "YuchenOS Internal"
+    },
+    {
+      "id": "calculator",
+      "file": "calculator.svg",
+      "label": "calculator",
+      "palette": "disk",
+      "colors": {
+        "c1": "#F093FB",
+        "c2": "#F5576C"
       },
       "source": "yuchenos-icons",
       "license": "YuchenOS Internal"
