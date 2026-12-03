@@ -297,3 +297,56 @@ auto_update.py 新增：
 - `find_deleted_open_files()`：扫 /proc/*/fd 找 `(deleted)` 后缀
 - `release_deleted_open_file()`：热截断已删句柄
 - run_cleanup 报告输出可复制的截断命令
+
+---
+
+## 六、开源系统修复经验补充（联网搜索）
+
+> 来源：devopsaitoolkit.com / php.cn / fudengji.cn / CSDN / 腾讯云
+> 融入日期：2026-12-03
+
+### Call Trace 栈帧模式（比线程名更直接的根因信号）
+
+| 栈帧函数 | 推断成因 | 说明 |
+|---------|---------|------|
+| `native_queued_spin_lock_slowpath` | ② spinlock contention | 多核抢一把自旋锁，常见于网络/conntrack 子系统 |
+| `_raw_spin_lock` | ② 同上 | 自旋锁底层函数 |
+| `stop_machine` | ④ cgroup 内存超限 | migration/X 线程被钉住，stop_machine 死锁 |
+| `__schedule` / `schedule` | ① 调度器异常 | 调度器自身问题 |
+
+### Tainted 标志
+
+`Tainted: G O` 表示加载了 out-of-tree/proprietary 模块——这些模块是 soft lockup 的高频来源。
+
+### 三大误区（来自实战排查经验）
+
+| 误区 | 为什么错 | 正确做法 |
+|------|---------|---------|
+| 调参消音（调 watchdog_thresh / hung_task_timeout） | 两套参数管两套机制，互不影响；调参只是让日志消失不是修复 | 找根因 |
+| kill D 状态进程 | TASK_UNINTERRUPTIBLE 语义就是不可中断，信号送不进去 | 等条件消失或重启 |
+| hung_task_panic=1 一开了之 | 一次 NFS 半分钟抖动可能把自愈机器变成重启事故 | 仅在"偶发+日志不足+kdump兜底"场景用 |
+
+### 排查路径（系统化）
+
+```
+ping/SysRq 判断系统是否还活着
+  → 还活着：排除 hard lockup，按 soft lockup / hung task 分流
+  → soft lockup 集中单核：按 CPU 锁死处理
+  → hung task 成片带栈：按 IO 或锁等待处理
+  → 抓现场：softlockup_panic + kdump → crash 分析 vmcore
+  → 沿等待链找根因：IO 挂起查存储链路，锁依赖查持锁者，虚拟化先看宿主机超卖
+```
+
+### VM 环境优先检查项
+
+```bash
+vmstat 1 5          # 看 st（steal）列
+mpstat -P ALL 1 5   # 逐核 %steal
+# st 超过 40% → 宿主机超卖，不是 guest 内核问题
+```
+
+### 硬件/固件层排查
+
+- BIOS 关闭 Intel C-State（尤其 C6/C7）和 Spread Spectrum——超频/供电不稳服务器极易诱发 CPU 计时器漂移
+- NVMe 固件 bug 是软锁死高频原因——`lspci -vv` 确认 SATA/NVMe 控制器中断计数
+- 内核升级到 LTS 版本（6.6.x / 6.11.x）避开已知 softlockup 补丁缺陷
