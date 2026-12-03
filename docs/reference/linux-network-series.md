@@ -2661,3 +2661,159 @@ hrtimer_start(&hrtimer_test_timer, m_kt, HRTIMER_MODE_REL);
 | REL/ABS 模式选择 | `core/irqdiag.py` 快照采样 | 相对触发 vs 绝对对齐 |
 | HRTIMER_RESTART 周期重启 | `core/irqdiag.py` 两次快照 delta | 回调推进 + 重启 = 周期采样 |
 | ktime_set 毫秒转换 | `core/software_sync.py` 延迟配置 | ms→ns 精度换算 |
+
+---
+
+## 41. USB 基础（二）：拓扑、传输方式与设备组织（来源：杨永达 / 嵌入式软件开发交流）
+
+### 拓扑结构
+
+```
+USB主控制器 + 根集线器
+    └─ USB集线器（一个口扩展多个口，可多级级联）
+         └─ 设备...
+```
+
+| 规则 | 说明 |
+|------|------|
+| 集线器层数限制 | USB1.1 最多 4 层，USB2.0 最多 6 层 |
+| 设备数上限 | 每个主控最多 127 个设备（7bit 地址，0~127，0 保留给未初始化设备） |
+| 多主控 | 一台机器可接多个 USB 主控制器 |
+
+### 四种传输方式
+
+| 传输方式 | 特点 | 典型场景 |
+|---------|------|---------|
+| 批量传输 | 大量数据，实时性不高 | U盘拷贝 |
+| 中断传输 | 数据量小，**轮询式查询**（非硬件中断机制，主机按指定时间反复查询设备有无数据） | 鼠标、键盘 |
+| 同步传输 | 保证实时性，**但不要求 100% 包正确** | 摄像头 |
+| 控制传输 | 传控制信息：寻址、建立数据传输通道 | 设备初始化/配置 |
+
+### 设备逻辑组织四层
+
+```
+设备（Device）
+ └─ 配置（Configuration）：不同配置让设备表现出不同功能
+     └─ 接口（Interface）：基本功能单元，驱动控制的对象；一个配置内所有接口可同时有效
+         └─ 端点（Endpoint）：通信的基本形式，主机与设备通信的唯一通道
+```
+
+- 端点地址唯一；**端点 0 通常为控制端点**（设备初始化用）
+- IN = 流向主机，OUT = 流出主机
+
+### 与 YuchenOS 的关联
+
+| USB 知识点 | 项目融入 | 说明 |
+|-----------|---------|------|
+| 拓扑层级限制（4/6 层） | `core/bootdiag.py` 启动阶段链 | 级联深度限制 ↔ 诊断链路深度 |
+| 127 设备上限 + 7bit 地址 | `core/peripheral.py` VID:PID 匹配 | 设备数量上限与寻址空间 |
+| 批/中断/同步/控制四分类 | `core/network.py` 下载方式分级 | 按实时性和数据量选传输方式 ↔ 按需求选下载策略 |
+| 四层逻辑组织 | `core/peripheral_db.py` 分类查询 | 设备→配置→接口→端点 ↔ 外设分类层级 |
+| 端点 0 控制端点 | `core/install.py` 初始化握手 | 默认通道先行建立 |
+| 中断传输是轮询式 | `core/irqdiag.py` 中断统计 | USB"中断"≠硬件中断 |
+
+---
+
+## 42. USB 基础（三）：枚举过程、OTG 与 PHY 接口（来源：杨永达 / 嵌入式软件开发交流）
+
+### 设备枚举九步
+
+USB 设备插入后，Host 通过枚举确定设备身份并加载驱动：
+
+| 步骤 | 请求 | 说明 |
+|------|------|------|
+| 1 | Hub 检测电压变化 | Hub 用**中断传输**上报事件 |
+| 2 | Get_Status | Hub 读差分线高低判断**速度类型**，回报 Host |
+| 3 | Set_Feature（复位端口） | 只复位目标端口，不影响其他端口 |
+| 4 | 轮询 Get_Status | 等复位成功；复位后通过**默认地址 0 + 端点 0** 控制传输通信 |
+| 5 | Get_Descriptor（设备描述符） | 读 `bMaxPacketSize0` 字段获取默认管道最大包长度 |
+| 6 | Set_Address | 分配唯一地址，设备进入地址状态，启用新地址 |
+| 7 | Get_Descriptor（全字段） | 重新发设备描述符，读 **VID/PID**；再读配置描述符、字符串描述符 |
+| 8 | 挂载驱动 | 解析描述符后选最合适的驱动 |
+| 9 | Set_Configuration | 驱动选定工作配置，设备进入配置状态并使能各接口 |
+
+**关键顺序：先地址（步骤 6）后读 VID/PID（步骤 7）**——枚举早期设备还在地址 0，之后才用新地址读完整身份。
+
+### USB OTG
+
+OTG（On-The-Go）让两个"外设"在无 PC 的情况下直接传输——设备可兼做 Host 和 Peripheral。
+
+| 协议 | 作用 |
+|------|------|
+| HNP（主机协商协议） | 不换插座，Host/Peripheral 角色在 A/B 设备间切换；A 设备无论何角色都供电 |
+| SRP（对话请求协议） | A 设备总线空闲时关总线；B 设备想工作时请求开启总线 |
+
+硬件识别：OTG 多一条 `USB_OTG_ID` 线——Micro-A 插座接地（A 设备，默认 Host），Micro-B 悬空（B 设备，默认 Peripheral）。
+
+### ULPI 与 UTMI（Controller ↔ PHY 接口）
+
+| 接口 | 特点 |
+|------|------|
+| UTMI | Pin 多，支持 8/16bit 数据接口，PHY 一般**内置** |
+| ULPI | UTMI 的 Low Pin 版，Pin 少，PHY 一般**外挂** |
+
+### 与 YuchenOS 的关联
+
+| USB 枚举知识点 | 项目融入 | 说明 |
+|--------------|---------|------|
+| 枚举 9 步标准流程 | `core/install.py` lsm_preflight | 探测→握手→读身份→选驱动的标准顺序 |
+| 先地址后读 VID/PID | `core/peripheral.py` VID:PID 核对 | 身份读取前的地址建立 ↔ 设备就绪后才核对身份 |
+| 描述符逐层读取 | `core/peripheral_db.py` 描述符查询 | 设备/配置/接口/字符串描述符分层 |
+| 复位只影响目标端口 | `core/partitioning.py` 分区操作隔离 | 操作隔离不波及其他实例 |
+| OTG 角色切换 | `core/shirudo.py` 就绪度状态 | 角色可切换但供电方固定 |
+| PHY 内置/外挂选型 | `core/hardware.py` 介质探测 | 硬件形态决定接口选择 |
+
+---
+
+## 43. USB 驱动框架（一）：分层与描述符结构体（来源：杨永达 / 嵌入式软件开发交流）
+
+### 主机侧 vs 设备侧
+
+```
+USB核心层（热插拔控制 + 数据传输控制，向上下提供编程接口）
+├── 主机侧（Host Side）
+│   ├── 主机控制器驱动：控制插入的 USB 设备
+│   └── USB 设备驱动：控制设备与主机如何通信
+└── 设备侧（Device Side / Gadget）
+    ├── UDC 驱动：控制设备与主机的通信
+    └── Gadget Function 驱动：控制设备功能实现
+```
+
+**Gadget 命名原因**：避免与"USB 设备驱动"混淆，意为"器件驱动"。
+
+### 五个描述符结构体
+
+| 结构体 | 关键字段 | 说明 |
+|--------|---------|------|
+| `usb_device_descriptor` | `bMaxPacketSize0`（端点0最大包长）、`idVendor`/`idProduct`（VID/PID）、`bcdDevice`、`bNumConfigurations` | 设备身份 |
+| `usb_config_descriptor` | `bNumInterfaces`、`bConfigurationValue`、`bmAttributes`（供电模式）、`bMaxPower` | 配置级 |
+| `usb_interface_descriptor` | `bInterfaceNumber`、`bNumEndpoints`（不含端点0）、Class/SubClass/Protocol | 接口级 |
+| `usb_endpoint_descriptor` | `bEndpointAddress`（bit7=方向，bit0~3=端点号）、`bmAttributes`（00控制/01同步/02批量/03中断）、`wMaxPacketSize`、`bInterval` | 端点级 |
+| `usb_string_descriptor` | `wData[]`（UTF-16LE） | 可选；不支持时引用索引必须为 0 |
+
+### struct usb_device（设备总控）
+
+| 字段组 | 代表字段 | 说明 |
+|--------|---------|------|
+| 身份 | `devnum`（总线地址）、`descriptor` | 设备号 + 描述符 |
+| 状态 | `state`、`speed`（high/full/low） | 设备状态机 + 速率 |
+| 结构 | `parent`（父 hub）、`bus`、`portnum`、`level` | 拓扑位置 |
+| 端点 | `ep0`（默认控制端点）、`ep_in[16]`/`ep_out[16]` | 端点数组 |
+| 配置 | `config`（全部）、`actconfig`（当前激活） | 配置管理 |
+| 字符串 | `product`/`manufacturer`/`serial` | 静态字符串 |
+| 电源 | `bus_mA`（总线供电电流） | 功耗管理 |
+| LPM | `usb2_hw_lpm_*`/`usb3_lpm_*` 系列 | 链路电源管理能力位 |
+
+**TT（Transaction Translator）**：高速 Hub 内置转换电路，让高速总线兼容低速/全速设备。
+
+### 与 YuchenOS 的关联
+
+| USB 框架知识点 | 项目融入 | 说明 |
+|--------------|---------|------|
+| 核心层屏蔽上下差异 | `core/network.py` MediaSource | 中间层统一接口 |
+| 主机侧/设备侧分离 | `core/peripheral.py` 探测 vs `core/install.py` 操作 | 发现与操作分层 |
+| 描述符字段一一对应 lsusb -v | `core/peripheral_db.py` VID:PID 查询 | 描述符即设备身份数据源 |
+| VID/PID 是身份核心 | `core/peripheral.py` VID:PID 匹配 | 枚举第 7 步读的就是这两个字段 |
+| actconfig 当前激活配置 | `core/shirudo.py` 当前状态 | 激活态与全部态分离 |
+| bmAttributes 传输方式声明 | `core/network.py` 传输分级 | 端点属性声明传输类型 |
+| ep_in/ep_out 数组化 | `core/hardware.py` 分区列表 | 方向分离的数据结构 |
