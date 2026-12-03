@@ -535,3 +535,176 @@ kmalloc(size) → 选 kmem_cache（按 size 对齐）
 | slab 分配持锁 | SOFT_LOCKUP 成因② | 高频小对象分配触发 spinlock contention |
 | `cat /proc/buddyinfo` | advise 排查路径 | 直接查看 buddy 链表碎片化程度 |
 | `vmstat si/so` | advise 排查路径 | 判断换页活动是否活跃 |
+
+---
+
+## 八、Swap 机制与减少 Swap 使用（jb51.net）
+
+> 来源：jb51.net「Linux 内存管理与减少 Swap 使用」(https://www.jb51.net/server/362859mhh.htm)
+> 融入日期：2026-12-03
+> 关联：soft lockup 成因④「内存回收抖动」——Swap 频繁触发是内存回收抖动的直接表现
+
+### 8.1 Swap 本质
+
+Swap 是硬盘上的预留区域，内存不足时作为「安全网」存放被换出的内存页。
+
+| 操作 | 含义 | 触发条件 |
+|------|------|---------|
+| swap out | 内核将「不活跃」页移至 Swap | LRU 算法判定非活跃 |
+| swap in | 访问时从 Swap 移回内存 | 进程访问被换出的页 |
+
+**代价：** 磁盘 I/O 比 RAM 慢几个数量级 → 延迟飙升、I/O 瓶颈、Java Full GC 的 STW 时间延长、系统卡顿。
+
+### 8.2 swappiness 机制
+
+`vm.swappiness`（0~100，默认 60）控制内核使用 Swap 的积极性。
+
+| 值 | 含义 | 适用场景 |
+|----|------|---------|
+| 0 | 仅在「绝对必要时」才换出匿名页 | 数据库/交易核心服务 |
+| 1~10 | Java/数据库服务器推荐值 | 低延迟业务 |
+| 60 | 默认平衡值 | 通用场景 |
+| 100 | 积极使用 Swap | 极少使用 |
+
+> **澄清：** swappiness=0 并非完全禁用 Swap，OOM 风险反而增加。极端内存溢出场景下仍可通过 Swap 兜底。
+
+### 8.3 页面回收路径
+
+```
+内存压力 → 回收缓存（Page Cache）失败 → Swap 或 OOM
+```
+
+优化目标：阻止流程走到 Swap / OOM。
+
+### 8.4 THP（透明大页）对 Java 的影响
+
+THP 减少页表项、提升 TLB 命中率，但对 Java（G1/ZGC）存在负面影响：
+- 内存分配延迟和碎片可能影响 GC 行为
+- Java 场景应设为 `madvise` 或 `never`
+
+### 8.5 zram 替代磁盘 Swap
+
+zram 在内存中创建压缩块设备作为 Swap，速度远超磁盘 Swap，适合小内存 + 强 CPU 设备。
+
+### 8.6 排查命令
+
+```bash
+free -h                                    # 内存和 Swap 使用概况
+vmstat 1                                   # 实时监控 si/so 列
+cat /proc/meminfo                          # 详细内存统计
+cat /proc/sys/vm/swappiness                # 当前 swappiness
+cat /sys/kernel/mm/transparent_hugepage/enabled  # THP 状态
+
+# 各进程 Swap 占用 Top10
+for file in /proc/*/status; do
+  awk '/VmSwap|Name/{printf $2 " " $3}END{ print ""}' $file
+done | sort -k 2 -n -r | head -10
+```
+
+### 8.7 与 soft lockup 的关联
+
+| 关联点 | 说明 |
+|--------|------|
+| 页面回收阻塞 | 内存严重不足时，内核页面回收器长时间处于回收循环，进程进入不可抢占状态 → soft lockup |
+| Swap I/O 竞争 | 大量换入换出占用磁盘带宽，其他 I/O 密集型任务被阻塞 → 内核延迟升高 |
+| OOM Killer 触发 | swappiness=0 或回收失败时，内核直接杀进程 → `Out of memory: Killed process` |
+| 诊断依据 | `vmstat` 的 si/so 列、`/proc/meminfo` 的 swap 统计可作为诊断输入 |
+
+### 8.8 最佳实践
+
+1. `vm.swappiness=1`（Java/数据库服务器）
+2. 关闭 THP，设为 `madvise`
+3. JVM 堆不超过物理内存 50~70%
+4. 显式限制 `MaxMetaspaceSize`、`MaxDirectMemorySize`、线程栈
+5. 使用 G1/ZGC 降低内存波动
+6. 容器场景使用 cgroups（`--memory` / `--memory-swap`）限制内存
+7. 考虑 zram 替代磁盘 Swap
+8. 长期 Swap 使用率 >10% 且无法软件优化时，升级硬件
+
+---
+
+## 九、Swap 与磁盘缓存生产级优化（百度百家号）
+
+> 来源：百度百家号「Linux 内存Swap、磁盘缓存优化，减少服务卡顿崩溃」(https://baijiahao.baidu.com/s?id=1875095013800412795)
+> 融入日期：2026-12-03
+> 关联：soft lockup 成因④——脏页批量刷盘 + 缓存回收抖动是内核延迟的隐性根源
+
+### 9.1 核心风险
+
+| 风险类型 | 根因 | 表现 |
+|---------|------|------|
+| Swap 致命卡顿 | 内核在物理内存剩余充足时主动置换冷数据 | 毫秒级/秒级阻塞、接口超时、CPU 上下文切换激增 |
+| 磁盘缓存崩溃 | 空闲内存过低时内核一次性批量回收大量缓存 | 瞬时 IO 抖动、OOM 误杀正常进程 |
+
+### 9.2 生产级 Swap 优化
+
+**核心原则：杜绝业务进程使用 Swap，仅保留极小阈值兜底。**
+
+| 场景 | swappiness | Swap 分区 | 说明 |
+|------|-----------|----------|------|
+| 数据库/交易核心 | 0 | 关闭 | 极致稳定 |
+| Web/微服务集群 | 10 | 保留 | 平衡内存与 IO |
+| 离线计算/日志节点 | 10~30 | 保留 | 高吞吐 |
+
+```bash
+# 临时生效
+sysctl -w vm.swappiness=10
+
+# 永久生效
+echo "vm.swappiness = 10" >> /etc/sysctl.conf
+sysctl -p
+```
+
+### 9.3 磁盘 PageCache 缓存精细化调优
+
+四大核心参数控制脏页刷盘策略：
+
+| 参数 | 默认值 | 生产最优值 | 作用 |
+|------|-------|----------|------|
+| `vm.dirty_background_ratio` | 10 | 5 | 后台异步刷盘阈值（%空闲内存） |
+| `vm.dirty_ratio` | 20 | 10 | 前台同步刷盘阈值（阻塞所有写入） |
+| `vm.dirty_expire_centisecs` | 3000 (30s) | 1000 (10s) | 脏数据过期时间 |
+| `vm.dirty_writeback_centisecs` | 500 (5s) | 200 (2s) | 刷盘调度间隔 |
+
+```bash
+# 完整生产配置
+cat >> /etc/sysctl.conf << 'EOF'
+vm.swappiness = 10
+vm.dirty_background_ratio = 5
+vm.dirty_ratio = 10
+vm.dirty_expire_centisecs = 1000
+vm.dirty_writeback_centisecs = 200
+vm.overcommit_memory = 1
+EOF
+sysctl -p
+```
+
+### 9.4 完整生产参数清单
+
+| 参数 | 值 | 说明 |
+|------|----|------|
+| `vm.swappiness` | 10 | 核心业务禁止主动 Swap |
+| `vm.dirty_background_ratio` | 5 | 分散后台刷盘 IO 压力 |
+| `vm.dirty_ratio` | 10 | 杜绝全局写入阻塞 |
+| `vm.dirty_expire_centisecs` | 1000 | 缩短脏数据缓存周期 |
+| `vm.dirty_writeback_centisecs` | 200 | 高频巡检清理脏缓存 |
+| `vm.overcommit_memory` | 1 | 适配业务内存申请机制 |
+| `vm.min_free_kbytes` | 按规格自适应 | 预留足够空闲内存 |
+
+### 9.5 巡检指标
+
+| 指标 | 阈值 | 告警条件 |
+|------|------|---------|
+| Swap 使用率 | 0 | 核心业务节点 >0 即告警 |
+| Swap 进出流量 | 0 | 持续非零为高危信号 |
+| 物理内存使用率 | 85% | 持续超限触发告警 |
+| 脏页缓存占比 | 接近 dirty_ratio | 需微调参数 |
+
+### 9.6 与 bootdiag 的价值
+
+| 知识点 | 融入位置 | 说明 |
+|--------|---------|------|
+| Swap I/O 竞争 → 内核延迟 | SOFT_LOCKUP 成因④ | si/so 持续非零 → 内存回收抖动 |
+| 脏页批量刷盘 → IO 抖动 | SOFT_LOCKUP 成因⑤ | 存储链路异常的表现之一 |
+| `vmstat si/so` | advise 排查路径 | 与第八节互补，量化 Swap 活动 |
+| `vm.dirty_ratio` 调优 | advise 建议 | 生产环境内存调优参考 |
