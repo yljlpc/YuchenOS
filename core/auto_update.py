@@ -21,6 +21,8 @@ core/auto_update.py — 重启后自动更新 + 自动清理（零依赖）
   - 旧模块：/lib/modules/* 保留最近 N 个
   - 缓存：/var/cache/apt/archives/*.deb 已安装包缓存
   - 旧日志：/var/log/yuchen-* 超过 N 天的
+  - 幽灵文件：已删但仍被进程持有的 fd（rm 删目录项不释放空间，
+    处置是 : > /proc/PID/fd/N 热截断，只报告不自动动）
 
 CLI:
   python3 -m core.auto_update                    # 执行自动更新+清理
@@ -118,6 +120,58 @@ def find_temp_files(patterns: list[str] | None = None) -> list[CleanupItem]:
                 items.append(CleanupItem(
                     path=path, size_bytes=size, reason="temp",
                 ))
+    return items
+
+
+def find_deleted_open_files(proc_root: str = "/proc",
+                           min_size: int = 0) -> list[CleanupItem]:
+    """查找「已删除但仍被进程打开」的幽灵文件（空间不释放的真凶）。
+
+    萃取自「Linux日志」专辑第 5 篇：rm 删的是目录项（文件名），只要还有进程
+    持有 fd，内核就保留 inode 和数据块 —— du 看不见它，df 却仍算已用。
+    日志轮转/清理时直接 rm 正在写的日志是最经典的踩坑场景。
+
+    零依赖实现：扫 /proc/*/fd 符号链接，读到 " (deleted)" 后缀即命中。
+    （同 core/hardware.py 的 _block_fd_holders 手法。）
+
+    返回 CleanupItem，reason="deleted_open"，path 形如
+    "/proc/<PID>/fd/<N> -> /var/log/app.log (deleted)"。
+    处置建议：: > /proc/PID/fd/N 热截断（进程无感，空间立即释放）。
+    """
+    items: list[CleanupItem] = []
+    if not os.path.isdir(proc_root):
+        return items
+    try:
+        pids = [p for p in os.listdir(proc_root)
+                if p.isdigit() and os.path.isdir(os.path.join(proc_root, p, "fd"))]
+    except OSError:
+        return items
+    for pid in pids:
+        fd_dir = os.path.join(proc_root, pid, "fd")
+        try:
+            fds = os.listdir(fd_dir)
+        except OSError:
+            continue
+        for fd in fds:
+            link = os.path.join(fd_dir, fd)
+            try:
+                target = os.readlink(link)
+            except OSError:
+                continue
+            if not target.endswith(" (deleted)"):
+                continue
+            try:
+                size = os.stat(link).st_size  # 跟随符号链接 stat 已删 inode
+            except OSError:
+                size = 0
+            if size < min_size:
+                continue
+            orig = target[: -len(" (deleted)")]
+            items.append(CleanupItem(
+                path=f"{link} -> {orig} (deleted)",
+                size_bytes=size, reason="deleted_open",
+            ))
+    items.sort(key=lambda x: x.size_bytes, reverse=True)
     return items
 
 
@@ -295,8 +349,24 @@ def run_cleanup(
     all_items.extend(find_old_logs(log_days))
     all_items.extend(find_cache_files())
 
-    rep.cleanup_items = all_items
+    # 「已删但仍打开」的幽灵文件：不能删（已 unlink），处置是热截断。
+    # 只报告 + 建议截断，不自动动进程句柄 —— 截断会让进程后续写入进 0 字节文件，
+    # 对正在写日志的服务是安全的，但对数据库等可能丢数据，需人工确认。
+    ghosts = find_deleted_open_files()
+    report_only = [i for i in ghosts]
+
+    rep.cleanup_items = all_items + report_only
     rep.total_cleaned_bytes = sum(i.size_bytes for i in all_items)
+
+    if ghosts:
+        rep.actions.append(UpdateAction(
+            component="cleanup", action="report",
+            status="warn",
+            detail=f"发现 {len(ghosts)} 个「已删仍打开」幽灵文件"
+                   f"（{sum(g.size_bytes for g in ghosts) / 1024 / 1024:.1f} MiB 空间不释放）。"
+                   f"处置：: > /proc/<PID>/fd/<N> 热截断，或重启持有进程。"
+                   f"日常清日志用 truncate -s 0，不要 rm 正在写的日志。",
+        ))
 
     if dry_run:
         rep.verdict = "CLEANED"
@@ -311,6 +381,10 @@ def run_cleanup(
     # 执行删除
     deleted = 0
     for item in all_items:
+        # 幽灵文件（已删仍打开）不能删也无需删：处置是热截断，
+        # 留给人工确认 —— 自动截断正在写日志的进程可能丢数据。
+        if item.reason == "deleted_open":
+            continue
         try:
             if os.path.isfile(item.path):
                 os.remove(item.path)

@@ -33,6 +33,7 @@ from core.auto_update import (  # noqa: E402
     find_old_modules,
     find_old_logs,
     find_cache_files,
+    find_deleted_open_files,
     run_cleanup,
     run_update,
     format_report,
@@ -54,6 +55,33 @@ def test_find_temp_files():
         assert all(i.reason == "temp" for i in items)
         assert all(i.size_bytes > 0 for i in items)
     print("[1] ✓ 临时文件查找（合成 /tmp 路径）")
+
+
+def test_find_deleted_open_files():
+    """[1b] 已删仍打开的幽灵文件（合成 /proc 树）。
+
+    真实内核给已 unlink 的 fd 符号链接加 " (deleted)" 后缀 ——
+    合成环境直接构造这种链接即可验证 readlink + 后缀匹配逻辑。
+    """
+    with tempfile.TemporaryDirectory() as procroot:
+        pid_dir = os.path.join(procroot, "4242")
+        fd_dir = os.path.join(pid_dir, "fd")
+        os.makedirs(fd_dir)
+        # 幽灵链接：指向不存在的原始路径（内核里 inode 还活着）
+        os.symlink("/var/log/app.log (deleted)",
+                   os.path.join(fd_dir, "5"))
+        # 正常链接：不该命中
+        os.symlink("/var/log/app.log",
+                   os.path.join(fd_dir, "7"))
+
+        items = find_deleted_open_files(proc_root=procroot, min_size=0)
+        assert len(items) == 1, f"应命中 1 个幽灵文件，实际 {len(items)}"
+        assert items[0].reason == "deleted_open"
+        assert "app.log" in items[0].path
+        assert "4242" in items[0].path
+        # min_size 过滤生效
+        assert find_deleted_open_files(proc_root=procroot, min_size=1) == []
+    print("[1b] ✓ 幽灵文件扫描（readlink + (deleted) 后缀命中）")
 
 
 def test_find_old_kernels():
@@ -214,6 +242,7 @@ def test_dataclasses():
 def main():
     tests = [
         test_find_temp_files,
+        test_find_deleted_open_files,
         test_find_old_kernels,
         test_find_old_modules,
         test_find_old_logs,

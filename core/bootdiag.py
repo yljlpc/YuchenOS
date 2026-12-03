@@ -246,15 +246,53 @@ FAILURE_RULES: tuple = (
         "检查 initramfs 的 init 逻辑与 systemd 单元依赖；"
         "若日志显示大量 I/O 错误，优先排查介质/载荷而非 init 本身。",
     ),
+    # ------------------------------------------------------------------
+    # 锁死三型分型（萃取自「Linux日志」专辑：soft lockup 不是死机）
+    # 三类故障日志长得像、根因完全不同，必须先分型再排查：
+    #   soft lockup —— 核被同一执行流占住，但中断仍开启，系统通常还能响应
+    #   hard lockup —— 中断关闭，NMI 都唤不醒，最严重
+    #   hung task   —— 不是 CPU 问题，是进程睡死在 D 状态等锁/等 IO
+    # ------------------------------------------------------------------
     FailureRule(
-        "STARVATION",
-        "调度停滞（抢不到 CPU）",
-        r"scheduling stalled|hung_task|BUG: soft lockup|BUG: hung task|"
-        r"rcu_.*detected stalls|soft lockup - CPU",
+        "SOFT_LOCKUP",
+        "软锁死（单核长时间不发生任务切换，中断仍开启）",
+        r"BUG: soft lockup|soft lockup - CPU|NMI watchdog:.*soft lockup|"
+        r"rcu_.*detected stalls",
         "starvation",
-        "某个 CPU 长时间得不到调度。需要在实验机内采集 ftrace 的 "
-        "sched_wakeup→sched_switch 配对，定位「谁在等谁」；"
-        "在容器/宿主侧采集无效，必须在 guest 内做。",
+        "单核被同一执行流占住超阈值（默认 10-20s，kernel.watchdog_thresh），"
+        "但中断仍开启 —— 系统通常还能 SSH，只是卡顿/超时。"
+        "单条偶发多为长操作结束自行恢复，先观察频次；同核或同类线程反复密集出现才需排查。"
+        "六类常见成因：①内核态死循环/驱动 bug（看紧随的 Call Trace 指向哪个驱动函数）"
+        "②临界区过大持自旋锁做重活 ③软中断/收包风暴（NET_RX 集中在单核）"
+        "④内存回收抖动（kswapd/kcompactd 高压）⑤网卡/光模块硬件异常"
+        "（链路反复 up/down + 海量 RX dropped）⑥虚拟化 steal time 高"
+        "（先看 mpstat 的 %steal 再怀疑 guest 内核）。"
+        "排查顺序：Call Trace → CPU/steal 分布 → /proc/softirqs → "
+        "ethtool 丢包计数 → 同集群正常机对照（量级差异比绝对值更有效）。"
+        "调大 watchdog_thresh 或设 softlockup_panic=1 只是调节报警行为，"
+        "不是修复手段。",
+    ),
+    FailureRule(
+        "HARD_LOCKUP",
+        "硬锁死（关闭中断，NMI 都无法唤醒）",
+        r"hard LOCKUP|NMI watchdog:.*hard lockup",
+        "hard",
+        "CPU 关闭中断后陷入死循环，NMI 都唤不醒 —— 比 soft lockup 严重得多，"
+        "机器可能完全无响应。常见根因：关中断死循环（驱动/内核模块 bug）、"
+        "硬件或固件异常。处置：抓 kdump 内核转储交内核人员分析；"
+        "在实验环境可配置 kdump 或用 sysrq 抓取现场，不要急于重启掩盖。",
+    ),
+    FailureRule(
+        "HUNG_TASK",
+        " hung task（进程睡死等锁/等 IO，非 CPU 问题）",
+        r"INFO: task \S+ blocked for more than \d+ seconds|hung_task",
+        "waiting",
+        "进程进入不可中断睡眠（D 状态）超时（默认 120s，"
+        "kernel.hung_task_timeout_secs）—— 这不是 CPU 占死，"
+        "是进程在等锁、等磁盘 IO、等网络。注意与 soft/hard lockup 区分："
+        "那两类针对 CPU 核，这一类针对睡死的进程。"
+        "排查：看该进程在等什么（IO  await 爆表 → 磁盘问题；"
+        "等锁 → 持锁方是谁）。调大 hung_task_timeout_secs 只是推迟报警。",
     ),
     FailureRule(
         "INIT_FAIL",
@@ -313,7 +351,7 @@ FAILURE_RULES: tuple = (
     FailureRule(
         "KERNEL_OOPS",
         "内核 Oops（进程级异常，未必整机崩溃）",
-        # 精确匹配，避免与 STARVATION 规则的 "BUG: soft lockup" / "BUG: hung task"
+        # 精确匹配，避免与锁死三型规则（SOFT_LOCKUP / HUNG_TASK）的模式撞车
         # 撞车 —— 那两条是调度停滞，不是 Oops。
         # 一行日志同时命中 hard 与 soft 两条规则会让健康度自相矛盾。
         r"Oops:|Unable to handle kernel|BUG: kernel BUG at|"

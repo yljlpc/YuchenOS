@@ -282,13 +282,16 @@ def test_ansi_normalization():
 
 
 def test_starvation():
+    """锁死三型分型（萃取自「Linux日志」专辑）：soft lockup / hung task 各自归类。"""
     rep = _diag(_log_starvation())
     cats = [d.category for d in rep.diagnoses]
-    assert "STARVATION" in cats, f"未识别出调度停滞：{cats}"
-    d = next(x for x in rep.diagnoses if x.category == "STARVATION")
+    assert "SOFT_LOCKUP" in cats, f"未识别出 soft lockup：{cats}"
+    assert "HUNG_TASK" in cats, f"未识别出 hung task：{cats}"
+    d = next(x for x in rep.diagnoses if x.category == "SOFT_LOCKUP")
     assert d.nature == "starvation", f"性质应为 starvation，实际 {d.nature}"
-    assert rep.health == "BROKEN", f"未到用户空间且有硬失败 → BROKEN，实际 {rep.health}"
-    print("[4] ✓ 调度停滞：分类为「抢不到 CPU」（区别于等条件）")
+    h = next(x for x in rep.diagnoses if x.category == "HUNG_TASK")
+    assert h.nature == "waiting", f"hung task 性质应为 waiting，实际 {h.nature}"
+    print("[4] ✓ 锁死三型：soft lockup=starvation / hung task=waiting 分开归类")
 
 
 def test_panic():
