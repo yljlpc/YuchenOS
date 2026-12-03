@@ -4,12 +4,12 @@ gui/main_qt.py — YuchenOS 图形安装向导（PySide6，Wayland 原生）
 ================================================================
 借鉴 LingmoDE + Aurora DE 融合设计，完全用 PySide6 重写 GUI。
 业务逻辑仍通过 core.wizard.Wizard 驱动，保持零耦合。
+图标风格参考 Lucide（线性）、elementary OS、Breeze 规范。
 """
 from __future__ import annotations
 import sys
 import os
 
-# 确保能从任何目录运行
 _script_dir = os.path.dirname(os.path.abspath(__file__))
 _project_root = os.path.dirname(_script_dir)
 if _project_root not in sys.path:
@@ -26,37 +26,9 @@ from PySide6.QtWidgets import (
 )
 import base64
 
-# 内联图标 SVG（使用已下载的 Lucide/Material Symbols）
-ICON_SVGS = {
-    "welcome": open("gui/icons/iconoven__welcome-mat.svg").read() if os.path.exists("gui/icons/iconoven__welcome-mat.svg") else None,
-    "globe": open("gui/icons/lucide__globe.svg").read() if os.path.exists("gui/icons/lucide__globe.svg") else None,
-    "keyboard": open("gui/icons/lucide__keyboard.svg").read() if os.path.exists("gui/icons/lucide__keyboard.svg") else None,
-    "disk": open("gui/icons/lucide__hard-drive.svg").read() if os.path.exists("gui/icons/lucide__hard-drive.svg") else None,
-    "download": open("gui/icons/lucide__download.svg").read() if os.path.exists("gui/icons/lucide__download.svg") else None,
-    "user": open("gui/icons/lucide__user.svg").read() if os.path.exists("gui/icons/lucide__user.svg") else None,
-    "settings": open("gui/icons/lucide__settings.svg").read() if os.path.exists("gui/icons/lucide__settings.svg") else None,
-    "usb": open("gui/icons/lucide__usb.svg").read() if os.path.exists("gui/icons/lucide__usb.svg") else None,
-    "install": open("gui/icons/material-symbols__install-desktop.svg").read() if os.path.exists("gui/icons/material-symbols__install-desktop.svg") else None,
-    "check": open("gui/icons/lucide__check.svg").read() if os.path.exists("gui/icons/lucide__check.svg") else None,
-    "arrow-left": open("gui/icons/lucide__arrow-left.svg").read() if os.path.exists("gui/icons/lucide__arrow-left.svg") else None,
-    "arrow-right": open("gui/icons/lucide__arrow-right.svg").read() if os.path.exists("gui/icons/lucide__arrow-right.svg") else None,
-}
-
-def _make_icon(svg_str: str, color: str = "#2e5cf6", size: int = 20) -> QIcon:
-    """从 SVG 字符串创建带颜色的 QIcon。"""
-    if not svg_str:
-        return QIcon()
-    # 替换 stroke="currentColor" 为实际颜色
-    colored = svg_str.replace('stroke="currentColor"', f'stroke="{color}"')
-    b64 = base64.b64encode(colored.encode()).decode()
-    pm = QPixmap()
-    pm.loadFromData(base64.b64decode(f"data:image/svg+xml;base64,{b64}".encode()))
-    if pm.isNull():
-        return QIcon()
-    return QIcon(pm.scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-
 from core import hardware, wizard, peripheral
 from gui.theme_qt import get_theme
+from gui.icon_engine import IconEngine, IconColor
 
 
 class YuchenInstallerQt(QMainWindow):
@@ -68,21 +40,43 @@ class YuchenInstallerQt(QMainWindow):
         "ADVANCED": "高级选项", "PERIPHERAL": "设备体检",
         "INSTALL": "确认并安装", "DONE": "安装完成",
     }
+    STAGE_ICONS = {
+        "WELCOME": "welcome", "LANGUAGE": "globe", "KEYMAP": "keyboard",
+        "DISK": "disk", "MIRROR": "download", "USER": "user",
+        "ADVANCED": "settings", "PERIPHERAL": "usb",
+        "INSTALL": "install", "DONE": "check",
+    }
 
     def __init__(self, allow_write: bool = False):
         super().__init__()
         self.allow_write = allow_write
         self._theme = get_theme(mode="light", accent="blue")
+        self._icon_engine = IconEngine()
         self._build_ui()
         self._refresh()
         self._render()
+
+    def _make_icon(self, name: str, color: str = IconColor.ACCENT, size: int = 20) -> QIcon:
+        """从图标引擎获取带颜色的 QIcon。"""
+        return self._icon_engine.get_icon(name, color, size)
+
+    def _update_stage_title(self):
+        """更新标题栏显示当前阶段。"""
+        stage = getattr(self.w, 'stage', 'WELCOME')
+        title = self.STAGE_TITLES.get(stage, stage)
+        icon_name = self.STAGE_ICONS.get(stage)
+        if icon_name:
+            icon = self._make_icon(icon_name, color="#2e5cf6", size=20)
+            if not icon.isNull():
+                self.title_lbl.setIcon(icon)
+                self.title_lbl.setIconSize(QSize(20, 20))
+        self.title_lbl.setText(f"YuchenOS 安装向导 — {title}")
 
     def _build_ui(self):
         """构建主界面框架。"""
         self.setWindowTitle("YuchenOS 安装向导 — Qt 版")
         self.setMinimumSize(800, 600)
         
-        # 中央部件
         central = QWidget()
         self.setCentralWidget(central)
         layout = QVBoxLayout(central)
@@ -93,60 +87,76 @@ class YuchenInstallerQt(QMainWindow):
         
         # 顶部工具栏
         toolbar = QFrame()
-        toolbar.setObjectName("toolbar")
-        toolbar.setStyleSheet(f"background-color: {v['topbar_bg']}; padding: 8px;")
+        toolbar.setStyleSheet(f"background-color: {v['topbar_bg']}; padding: 8px 16px;")
         tb_layout = QHBoxLayout(toolbar)
         tb_layout.setContentsMargins(16, 8, 16, 8)
         
+        logo_lbl = QLabel("💿 ")
+        logo_lbl.setFont(QFont("Segoe UI Emoji", 18))
+        tb_layout.addWidget(logo_lbl)
+        
         self.title_lbl = QLabel("YuchenOS 安装向导")
         self.title_lbl.setObjectName("titleLbl")
+        self.title_lbl.setFont(QFont("Microsoft YaHei", 14, QFont.Bold))
         tb_layout.addWidget(self.title_lbl)
         tb_layout.addStretch()
         
         btn_close = QPushButton("✕")
+        btn_close.setStyleSheet("""
+            QPushButton { background: transparent; border: none; color: #5f6368; font-size: 14px; }
+            QPushButton:hover { background: #e8eaed; border-radius: 4px; }
+        """)
         btn_close.clicked.connect(self.close)
         tb_layout.addWidget(btn_close)
         layout.addWidget(toolbar)
         
         # 进度条
         progress_frame = QFrame()
-        progress_frame.setMaximumHeight(6)
+        progress_frame.setMaximumHeight(4)
         p_layout = QVBoxLayout(progress_frame)
         self.progress = QProgressBar()
         self.progress.setMaximumHeight(4)
         self.progress.setTextVisible(False)
+        self.progress.setStyleSheet("""
+            QProgressBar::chunk { background-color: #2e5cf6; border-radius: 2px; }
+        """)
         p_layout.addWidget(self.progress)
         layout.addWidget(progress_frame)
         
-        # 主内容区（可滚动）
+        # 主内容区
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setStyleSheet(f"background-color: {v['surface_2']}; border: none;")
         self.body_container = QWidget()
         self.body_layout = QVBoxLayout(self.body_container)
         self.body_layout.setAlignment(Qt.AlignTop)
-        self.body_layout.setContentsMargins(24, 20, 24, 20)
+        self.body_layout.setContentsMargins(24, 24, 24, 24)
         self.scroll.setWidget(self.body_container)
         layout.addWidget(self.scroll)
         
         # 底部按钮
         bot = QFrame()
-        bot.setStyleSheet(f"background-color: {v['bg']}; padding: 12px 24px;")
+        bot.setStyleSheet(f"background-color: {v['bg']}; padding: 16px 24px; border-top: 1px solid {v['border']}")
         bot_layout = QHBoxLayout(bot)
-
+        
         self.back_btn = QPushButton("← 上一步")
-        if ICON_SVGS.get("arrow-left"):
-            self.back_btn.setIcon(_make_icon(ICON_SVGS["arrow-left"]))
-            self.back_btn.setIconSize(QSize(20, 20))
+        back_icon = self._make_icon("arrow-left", color=v['fg_secondary'], size=18)
+        if not back_icon.isNull():
+            self.back_btn.setIcon(back_icon)
+            self.back_btn.setIconSize(QSize(18, 18))
         self.back_btn.clicked.connect(self._back)
+        
         self.next_btn = QPushButton("下一步 →")
-        if ICON_SVGS.get("arrow-right"):
-            self.next_btn.setIcon(_make_icon(ICON_SVGS["arrow-right"], "#2e5cf6"))
-            self.next_btn.setIconSize(QSize(20, 20))
+        next_icon = self._make_icon("arrow-right", color="#2e5cf6", size=18)
+        if not next_icon.isNull():
+            self.next_btn.setIcon(next_icon)
+            self.next_btn.setIconSize(QSize(18, 18))
         self.next_btn.setObjectName("accentBtn")
         self.next_btn.clicked.connect(self._next)
-        self.status_lbl = QLabel()
-
+        
+        self.status_lbl = QLabel("")
+        self.status_lbl.setStyleSheet(f"color: {v['fg_secondary']};")
+        
         bot_layout.addWidget(self.back_btn)
         bot_layout.addStretch()
         bot_layout.addWidget(self.status_lbl)
@@ -198,7 +208,7 @@ class YuchenInstallerQt(QMainWindow):
         self.body_layout.addWidget(grp)
 
     def _page_mirror(self):
-        grp = QGroupBox("软件源 / 安装介质（rootfs 来源）")
+        grp = QGroupBox("软件源 / 安装介质")
         lay = QVBoxLayout(grp)
         self.mir_v = QLineEdit(self.w.source_rootfs)
         lay.addWidget(self.mir_v)
@@ -218,7 +228,6 @@ class YuchenInstallerQt(QMainWindow):
         self.body_layout.addWidget(grp)
 
     def _page_advanced(self):
-        # 根文件系统选择
         fs_grp = QGroupBox("根文件系统")
         fs_lay = QVBoxLayout(fs_grp)
         self.fs_v = QComboBox()
@@ -228,7 +237,6 @@ class YuchenInstallerQt(QMainWindow):
         fs_lay.addWidget(self.fs_v)
         self.body_layout.addWidget(fs_grp)
 
-        # Swap 设置
         sw_grp = QGroupBox("交换空间（Swap）")
         sw_lay = QHBoxLayout(sw_grp)
         self.swap_v = QComboBox()
@@ -238,8 +246,7 @@ class YuchenInstallerQt(QMainWindow):
         sw_lay.addWidget(self.swap_v)
         self.body_layout.addWidget(sw_grp)
 
-        # Home 分区比例
-        hm_grp = QGroupBox("Home 分区比例（仅 hbsplit 模式）")
+        hm_grp = QGroupBox("Home 分区比例")
         hm_lay = QVBoxLayout(hm_grp)
         self.home_v = QSpinBox()
         self.home_v.setRange(10, 90)
@@ -252,19 +259,16 @@ class YuchenInstallerQt(QMainWindow):
         advices = self.w.scan_peripherals()
         s = peripheral.summary(advices)
         v = self._theme.values
-
         if not advices:
             lbl = QLabel("未检测到 USB 外设。")
             lbl.setStyleSheet(f"color: {v['fg_2']};")
             self.body_layout.addWidget(lbl)
             return
-
         head = (f"检测到 {s['total']} 个 USB 设备：已有开源驱动 "
                 f"{s['has_driver']} 个，内核原生支持 {s['counts']['low']} 个")
         lbl = QLabel(head)
         lbl.setStyleSheet(f"color: {v['fg']}; font-weight: bold;")
         self.body_layout.addWidget(lbl)
-
         detail = QTextEdit()
         detail.setReadOnly(True)
         detail.setText("选中设备查看详情（功能开发中...）")
@@ -274,7 +278,6 @@ class YuchenInstallerQt(QMainWindow):
     def _page_install(self):
         v = self._theme.values
         self._collect_form()
-        
         if getattr(self.w, 'plan', None) and self.w.plan.mount_table:
             lines = ["分区方案："]
             for part, mp in sorted(self.w.plan.mount_table.items()):
@@ -283,8 +286,7 @@ class YuchenInstallerQt(QMainWindow):
             lbl = QLabel("\n".join(lines))
             lbl.setStyleSheet(f"color: {v['fg']}; background: transparent;")
             self.body_layout.addWidget(lbl)
-
-        cmd_lbl = QLabel("<b>将执行的分区命令（DRY-RUN 预览）</b>")
+        cmd_lbl = QLabel("<b>分区命令预览（DRY-RUN）</b>")
         self.body_layout.addWidget(cmd_lbl)
         self.cmd_box = QTextEdit()
         self.cmd_box.setReadOnly(True)
@@ -308,19 +310,16 @@ class YuchenInstallerQt(QMainWindow):
         lbl = QLabel("<br>".join(lines))
         lbl.setStyleSheet(f"color: {v['fg']}; background: transparent;")
         self.body_layout.addWidget(lbl)
-
         ir = rep.get("install_report", {})
         if ir:
             lbl2 = QLabel(f"下一步：{ir.get('next', '')}")
             self.body_layout.addWidget(lbl2)
-
         for e in rep.get("errors", []):
             err_lbl = QLabel(f"✗ {e}")
             err_lbl.setStyleSheet("color: #e5544b;")
             self.body_layout.addWidget(err_lbl)
 
     def _disk_summary_qt(self):
-        v = self._theme.values
         grp = QGroupBox("可用磁盘")
         lay = QVBoxLayout(grp)
         usable = self.w.usable_disks()
@@ -335,6 +334,6 @@ class YuchenInstallerQt(QMainWindow):
         blocked = [d for d in self.w.disks if not d.usable()]
         for d in blocked:
             lbl = QLabel(f"✗ {d.name} — {d.guardrail}")
-            lbl.setStyleSheet(f"color: #e5544b;")
+            lbl.setStyleSheet("color: #e5544b;")
             lay.addWidget(lbl)
         self.body_layout.addWidget(grp)
