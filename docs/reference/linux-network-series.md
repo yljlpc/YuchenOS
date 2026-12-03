@@ -2517,3 +2517,147 @@ fd = open("file", O_RDWR | O_CREAT | O_SYNC, S_IRUSR | S_IWUSR);
 | O_SYNC 打开即保证 | `core/payloadcheck.py` 产物校验 | 关键产物写入即落盘 |
 | 掉电丢数据风险 | `core/bootdiag.py` 健康度判定 | 安装中断电 → 数据不完整是硬故障 |
 | 用户/内核双层缓存 | `core/bootdiag.py` 日志解析 | printf 缓冲 ↔ write 缓冲的两层延迟 |
+
+---
+
+## 39. 内核定时器：jiffies 与 timer_list（来源：一口吃懂硬件）
+
+### 定时器本质
+
+内核定时器是**软件实现**的机制（区别于硬件定时器）：控制未来某个时间点（基于 jiffies）调度执行某个函数。
+
+- 被调度函数**异步执行**，类似"软件中断"，处于**非进程上下文**
+- 运行一次后不再运行；回调里重新调用即可周期运行
+
+### 两个基础概念
+
+| 概念 | 含义 |
+|------|------|
+| HZ | 每秒 tick 数（宏） |
+| jiffies | 系统启动以来经过的 tick 数。CONFIG_HZ=200 → 一个 jiffies = 5ms |
+
+**基于 jiffies 的定时器精度 = 5ms（CONFIG_HZ=200 时）**——这是普通定时器的精度天花板。
+
+### struct timer_list
+
+```c
+struct timer_list {
+    struct hlist_node entry;      // 定时器列表
+    unsigned long expires;         // 到期时间
+    void (*function)(struct timer_list *);  // 处理函数
+    u32 flags;
+};
+```
+
+### API 四步
+
+| 步骤 | API | 说明 |
+|------|-----|------|
+| 定义初始化 | `DEFINE_TIMER(name, function)` | 宏定义并初始化 |
+| 初始化 | `timer_setup(timer, callback, flags)` | 新式初始化 |
+| 注册 | `add_timer(timer)` | 挂到定时软中断队列，激活 |
+| 删除 | `del_timer(timer)` | — |
+| 修改到期 | `mod_timer(timer, expires)` | 运行中改超时 |
+
+### 最小示例
+
+```c
+static void xxx_timer_function(struct timer_list *unused) {
+    printk("timer callback\n");
+}
+static DEFINE_TIMER(xxx_timer, xxx_timer_function);
+
+static int xxx_drv_init(void) {
+    xxx_timer.expires = 1000;   // 设置超时
+    add_timer(&xxx_timer);      // 激活
+    return 0;
+}
+static void xxx_drv_exit(void) {
+    del_timer(&xxx_timer);
+}
+```
+
+### 与 YuchenOS 的关联
+
+| 定时器知识点 | 项目融入 | 说明 |
+|------------|---------|------|
+| 软件定时器异步执行 | `core/bootdiag.py` 异步诊断 | 定时触发 ↔ 阶段超时判定 |
+| jiffies 精度天花板 | `core/bootdiag.py` 超时阈值 | 5ms 粒度决定超时判定下限 |
+| 回调重注册实现周期 | `core/irqdiag.py` 周期快照 | 回调里重启 = 周期采样 |
+| 非进程上下文执行 | `core/irqdiag.py` 采集路径 | 软中断上下文约束 |
+| DEFINE_TIMER 宏初始化 | `core/kernel_sync.py` 版本链 | 声明式初始化模式 |
+
+---
+
+## 40. 高精度定时器 hrtimer（来源：杨永达 / 嵌入式软件开发交流）
+
+> 第 39 节普通定时器精度受 jiffies 限制（5ms），hrtimer 提供**纳秒级精度**。
+
+### struct hrtimer
+
+```c
+struct hrtimer {
+    struct timerqueue_node node;
+    ktime_t _softexpires;                        // 到期时间
+    enum hrtimer_restart (*function)(struct hrtimer *);  // 回调
+    struct hrtimer_clock_base *base;
+    u8 state;
+    u8 is_rel;    // 相对时间
+    u8 is_soft;
+};
+```
+
+### API 四步
+
+| 步骤 | API | 说明 |
+|------|-----|------|
+| 初始化 | `hrtimer_init(timer, clockid, mode)` | 时钟源 + 模式 |
+| 启动 | `hrtimer_start(timer, time, mode)` | 按 time+mode 计算超时 |
+| 取消 | `hrtimer_cancel(timer)` | — |
+| 设置回调 | `timer.function = hr_callback` | 初始化时赋值 |
+
+### 时钟源选择
+
+| clockid | 含义 |
+|---------|------|
+| CLOCK_REALTIME | 系统实时时间（可被 NTP 调整） |
+| CLOCK_MONOTONIC | 从系统启动起计时（不受 NTP 影响） |
+| CLOCK_BOOTTIME | 同 MONOTONIC，但**系统暂停时间也算在内** |
+
+### 模式
+
+| mode | 含义 |
+|------|------|
+| HRTIMER_MODE_REL | 相对时间（从现在起多少） |
+| HRTIMER_MODE_ABS | 绝对时间（到某个时刻） |
+
+### 回调返回值：决定是否重启
+
+```c
+enum hrtimer_restart {
+    HRTIMER_NORESTART,   // 定时器不重启（一次性）
+    HRTIMER_RESTART,     // 必须重启（周期）
+};
+```
+
+周期实现：回调里 `hrtimer_forward(timer, timer->base->get_time(), m_kt)` 推进到期时间 + 返回 `HRTIMER_RESTART`。
+
+### 完整示例要点
+
+```c
+// 写 '0' 启动：m_kt = ktime_set(value/1000, (value%1000)*1000000);  // ms → ktime
+hrtimer_start(&hrtimer_test_timer, m_kt, HRTIMER_MODE_REL);
+// 写 '1' 停止：hrtimer_cancel(&hrtimer_test_timer);
+// 回调：printk 计数 → hrtimer_forward 推进 → return HRTIMER_RESTART
+```
+
+### 与 YuchenOS 的关联
+
+| hrtimer 知识点 | 项目融入 | 说明 |
+|--------------|---------|------|
+| 纳秒级精度突破 jiffies 限制 | `core/bootdiag.py` 精确超时 | 毫秒级诊断需要高精度定时 |
+| CLOCK_MONOTONIC 不受 NTP 影响 | `core/kernel_sync.py` 版本比对 | 单调时钟适合测量间隔 |
+| CLOCK_BOOTTIME 含暂停时间 | `core/bootdiag.py` 启动耗时 | 挂起恢复后仍要计时的场景 |
+| REL/ABS 模式选择 | `core/irqdiag.py` 快照采样 | 相对触发 vs 绝对对齐 |
+| HRTIMER_RESTART 周期重启 | `core/irqdiag.py` 两次快照 delta | 回调推进 + 重启 = 周期采样 |
+| ktime_set 毫秒转换 | `core/software_sync.py` 延迟配置 | ms→ns 精度换算 |
