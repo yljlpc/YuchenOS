@@ -338,3 +338,101 @@ Cortex-M 内核必须实现中断栈和任务栈完全隔离：
 | 魔术字/高水位检测 | advise 排查命令 | 栈使用率监控命令 |
 | 中断栈隔离 | advise 注意事项 | 中断嵌套增加栈消耗 |
 | MPU 栈守卫 | advise 排查路径 | 溢出瞬间触发 Fault 的定位方法 |
+
+---
+
+## 七、状态机设计入门（一口吃懂硬件）
+
+> 来源：微信公众号「一口吃懂硬件」(https://mp.weixin.qq.com/s?__biz=MzcwOTI4Nzc4Ng==&mid=2247486416&idx=1&sn=77bf39895e6cf4ae6eaa5c4f3cc683ba)
+> 提取日期：2026-12-03
+> 关联：YuchenOS 安装器向导状态机（core/wizard.py）——10 阶段状态机的设计原则
+
+### 状态机四要素
+
+| 要素 | 定义 | 安装器示例 |
+|------|------|----------|
+| 状态（State） | 系统某一时刻的稳定运行模式 | WELCOME / DISK / INSTALL / DONE |
+| 事件（Event） | 触发状态转换的输入或条件 | 用户点击「下一步」/ 校验通过 |
+| 动作（Action） | 状态转换时执行的操作 | validate() / build_plan() |
+| 转换（Transition） | 事件发生时从当前状态到下一状态的规则 | WELCOME --next--> LANGUAGE |
+
+### Moore vs Mealy
+
+| 类型 | 输出依赖 | 安装器示例 |
+|------|---------|----------|
+| Moore | 仅当前状态 | 每个阶段的 UI 渲染（进入阶段即显示对应页面） |
+| Mealy | 当前状态 + 输入事件 | validate() 失败时显示错误提示（同一阶段，不同输入产生不同输出） |
+
+实际项目大多是混合型：Moore 处理状态进入/退出动作，Mealy 处理转换时的即时响应。
+
+### if-else 的三个致命问题
+
+| 问题 | 说明 | 状态机解法 |
+|------|------|----------|
+| 边界条件遗漏 | 超时/异常/连续错帧等处理不完整 | 状态转换表显式定义所有路径 |
+| 难以调试 | 接收异常时无法快速定位当前阶段 | 打印状态名而非猜数字 |
+| 扩展困难 | 协议升级需多处修改 idx 判断 | 新增状态只需加枚举+处理函数 |
+
+### 表驱动实现（函数指针数组）
+
+```c
+// 状态定义
+typedef enum {
+    RX_STATE_IDLE,       // 等待帧头
+    RX_STATE_LENGTH,     // 接收长度
+    RX_STATE_DATA,       // 接收数据
+    RX_STATE_CHECKSUM,   // 校验
+    RX_STATE_TAIL,       // 等待帧尾
+} rx_state_t;
+
+// 每个状态一个处理函数，职责单一
+static void state_idle(uint8_t byte) { ... }
+static void state_length(uint8_t byte) { ... }
+static void state_data(uint8_t byte) { ... }
+
+// 函数指针数组替代 switch-case
+static const state_handler_t handlers[] = {
+    [RX_STATE_IDLE]    = state_idle,
+    [RX_STATE_LENGTH]  = state_length,
+    [RX_STATE_DATA]    = state_data,
+    [RX_STATE_CHECKSUM] = state_checksum,
+    [RX_STATE_TAIL]    = state_tail,
+};
+
+// 状态机入口
+void uart_rx_fsm(uint8_t byte) {
+    if (ctx.state < RX_STATE_MAX) {
+        handlers[ctx.state](byte);
+    }
+}
+```
+
+### 开源项目中的状态机
+
+| 项目 | 状态机应用 | 说明 |
+|------|----------|------|
+| FreeRTOS | 任务生命周期（5 状态） | Running/Ready/Blocked/Suspended/Deleted，调度器严格控制转换 |
+| lwIP | TCP 11 状态 | 严格遵循 RFC793，每个状态只处理合法包类型 |
+| Zephyr SMF | 层次状态机 | 纯 C，<500 行，支持状态嵌套 |
+| QP/C | 层次状态机+事件队列 | 航空/医疗安全关键领域 |
+
+### 状态机设计六步法
+
+```
+① 弄清用户要什么（最难的一步）
+② 画状态转换图
+③ 编码状态机骨架（不填转换动作细节）
+④ 确保转换路径正确
+⑤ 填充转换动作细节
+⑥ 测试
+```
+
+### 与 wizard.py 的关联
+
+| 状态机知识点 | wizard.py 融入 | 说明 |
+|------------|-------------|------|
+| 四要素 | Wizard 类 | stage=状态，next()/back()=事件，validate()=动作 |
+| Moore 混合 | 阶段渲染 | 进入阶段即渲染 UI（Moore），校验失败显示错误（Mealy） |
+| 表驱动 | STAGES 列表 | 10 阶段顺序表替代 if-else 链 |
+| 边界条件 | validate() | 每阶段校验逻辑显式定义，不遗漏 |
+| 六步法 | 设计流程 | 先画状态图再编码 |
