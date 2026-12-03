@@ -1,0 +1,41 @@
+{
+  "generated_at": "2026-12-03T09:53:17.902922",
+  "count": 3,
+  "icons": [
+    {
+      "id": "print",
+      "file": "print.svg",
+      "label": "print",
+      "palette": "user",
+      "colors": {
+        "c1": "#FA709A",
+        "c2": "#FEE140"
+      },
+      "license": "YuchenOS Internal"
+    },
+    {
+      "id": "network",
+      "file": "network.svg",
+      "label": "network",
+      "palette": "mirror",
+      "colors": {
+        "c1": "#4facfe",
+        "c2": "#00f2fe"
+      },
+      "source": "yuchenos-icons",
+      "license": "YuchenOS Internal"
+    },
+    {
+      "id": "wifi",
+      "file": "wifi.svg",
+      "label": "wifi",
+      "palette": "language",
+      "colors": {
+        "c1": "#4ECDC4",
+        "c2": "#44A08D"
+      },
+      "source": "yuchenos-icons",
+      "license": "YuchenOS Internal"
+    }
+  ]
+}
