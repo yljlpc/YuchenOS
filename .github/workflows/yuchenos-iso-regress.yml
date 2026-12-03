@@ -463,6 +463,14 @@ jobs:
           set -o pipefail
           QT_QPA_PLATFORM=offscreen python3 tests/test_gui_smoke.py 2>&1 | tee /tmp/st_gui_smoke.log
 
+      - name: "Self-test: LingmoDE components smoke (PySide6 offscreen)"
+        id: st_components_smoke
+        continue-on-error: true
+        working-directory: repo
+        run: |
+          set -o pipefail
+          QT_QPA_PLATFORM=offscreen python3 tests/test_components_smoke.py 2>&1 | tee /tmp/st_components_smoke.log
+
       - name: "Self-test: Kernel auto-sync monitor"
         id: st_kernel_sync
         continue-on-error: true

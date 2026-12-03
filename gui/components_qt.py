@@ -34,10 +34,12 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
+    QDialog,
     QFrame,
     QGraphicsDropShadowEffect,
     QHBoxLayout,
     QLabel,
+    QProgressBar,
     QPushButton,
     QSizePolicy,
     QVBoxLayout,
@@ -470,3 +472,328 @@ QPushButton#minimizeBtn:hover {
     spacing: 8px;
 }
 """
+
+
+# ================================================================
+# 安装向导核心组件（消费主题令牌，零硬编码颜色）
+# ================================================================
+
+class LingmoStepper(QWidget):
+    """阶段指示器：横向点阵 + 阶段名，对应 10 阶段状态机。
+
+    状态渲染：
+    - 已完成：强调色实心点
+    - 当前：强调色描边大点 + 加粗标签
+    - 未到达：弱化色小点
+    """
+
+    def __init__(self, stages: list[str], parent: QWidget | None = None):
+        super().__init__(parent)
+        self._stages = list(stages)
+        self._current = 0
+        self.setFixedHeight(44)
+
+    def set_current(self, index: int) -> None:
+        """设置当前阶段下标（0-based），越界自动钳制。"""
+        self._current = max(0, min(index, len(self._stages) - 1))
+        self.update()
+
+    def paintEvent(self, event):
+        from gui.theme_qt import get_theme
+        v = get_theme().values
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        w = self.width()
+        n = max(1, len(self._stages))
+        slot = w / n
+
+        for i, name in enumerate(self._stages):
+            cx = slot * (i + 0.5)
+            cy = 16
+            if i < self._current:
+                # 已完成：实心强调点
+                painter.setBrush(QColor(v["accent"]))
+                painter.setPen(Qt.NoPen)
+                painter.drawEllipse(QRectF(cx - 5, cy - 5, 10, 10))
+            elif i == self._current:
+                # 当前：描边大点
+                painter.setBrush(QColor(v["accent_soft"]))
+                painter.setPen(QColor(v["accent"]))
+            else:
+                # 未到达：弱化小点
+                painter.setBrush(QColor(v["surface_3"]))
+                painter.setPen(Qt.NoPen)
+                painter.drawEllipse(QRectF(cx - 3, cy - 3, 6, 6))
+                continue
+            if i == self._current:
+                painter.drawEllipse(QRectF(cx - 7, cy - 7, 14, 14))
+            # 阶段名
+            font = QFont("Microsoft YaHei", 9)
+            font.setBold(i == self._current)
+            painter.setFont(font)
+            painter.setPen(QColor(v["fg"] if i <= self._current else v["fg_3"]))
+            painter.drawText(
+                QRectF(slot * i, cy + 12, slot, 18),
+                Qt.AlignHCenter | Qt.AlignVCenter,
+                name,
+            )
+
+
+class LingmoCard(QFrame):
+    """带标题的卡片容器（磁盘列表 / 镜像列表 / 汇总信息）。
+
+    用法::
+
+        card = LingmoCard("可用磁盘")
+        card.add_widget(QCheckBox("sda ..."))
+    """
+
+    def __init__(self, title: str, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setProperty("card", True)  # 命中 stylesheet 的 QFrame[card="true"]
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 12, 16, 16)
+        lay.setSpacing(8)
+
+        head = QHBoxLayout()
+        head.setSpacing(8)
+        t = QLabel(title)
+        f = QFont("Microsoft YaHei", 12)
+        f.setBold(True)
+        t.setFont(f)
+        head.addWidget(t)
+        head.addStretch()
+        self._body = QVBoxLayout()
+        self._body.setSpacing(8)
+        lay.addLayout(head)
+        lay.addLayout(self._body)
+
+    def add_widget(self, widget: QWidget) -> None:
+        """向卡片正文追加控件。"""
+        self._body.addWidget(widget)
+
+    def add_layout(self, layout) -> None:
+        """向卡片正文追加子布局。"""
+        self._body.addLayout(layout)
+
+
+class LingmoTile(QPushButton):
+    """可选磁贴（语言 / 键盘 / 磁盘选择）。
+
+    可选中态：强调色描边 + soft 背景；未选中：中性表面。
+    点击发射 clicked（QPushButton 原生），选中态通过 checked 属性读取。
+    """
+
+    def __init__(self, text: str, icon: str | None = None,
+                 parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setCheckable(True)
+        self.setText(text)
+        self.setIconSize(self.iconSize())
+        self.setCursor(Qt.PointingHandCursor)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setMinimumHeight(56)
+        self._apply_state()
+
+    def _apply_state(self) -> None:
+        from gui.theme_qt import get_theme
+        v = get_theme().values
+        if self.isChecked():
+            self.setStyleSheet(
+                f"QPushButton {{ background: {v['accent_soft']};"
+                f" border: 2px solid {v['accent']};"
+                f" border-radius: {v['radius_md']}px;"
+                f" color: {v['fg']}; font-weight: bold; padding: 8px 12px; }}"
+                f"QPushButton:hover {{ background: {v['accent_soft']}; }}"
+            )
+        else:
+            self.setStyleSheet(
+                f"QPushButton {{ background: {v['surface_1']};"
+                f" border: 2px solid {v['border']};"
+                f" border-radius: {v['radius_md']}px;"
+                f" color: {v['fg']}; padding: 8px 12px; }}"
+                f"QPushButton:hover {{ border-color: {v['accent']}; }}"
+            )
+
+    def toggle(self) -> None:
+        """切换选中态（exclusive 组由外部互斥管理）。"""
+        self.setChecked(not self.isChecked())
+        self._apply_state()
+
+
+class LingmoToast(QLabel):
+    """瞬时通知条（成功 / 警告 / 危险 / 信息）。
+
+    用法::
+
+        LingmoToast.show(on_parent, "已生成分区命令预览", "success")
+    """
+
+    _TIMEOUT_MS = 3200
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setAlignment(Qt.AlignCenter)
+        self.setVisible(False)
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self.hide)
+
+    @staticmethod
+    def _colors(kind: str) -> tuple[str, str]:
+        from gui.theme_qt import get_theme
+        v = get_theme().values
+        return {
+            "success": (v["success_soft"], v["success"]),
+            "warning": (v["warning_soft"], v["warning"]),
+            "danger": (v["danger_soft"], v["danger"]),
+            "info": (v["info_soft"], v["info"]),
+        }.get(kind, (v["surface_2"], v["fg_2"]))
+
+    @staticmethod
+    def show(parent: QWidget, message: str, kind: str = "info") -> LingmoToast:
+        """在父容器顶部弹出一条通知，timeout 后自动消失。"""
+        from gui.theme_qt import get_theme
+        toast = LingmoToast(parent)
+        bg, fg = toast._colors(kind)
+        toast.setText(message)
+        toast.setStyleSheet(
+            f"background: {bg}; color: {fg};"
+            f" border-radius: {get_theme().values['radius_md']}px;"
+            f" padding: 10px 16px; font-weight: bold;"
+        )
+        lay = parent.layout()
+        if lay is not None:
+            lay.insertWidget(0, toast)
+        toast.adjustSize()
+        toast.setVisible(True)
+        toast._timer.start(LingmoToast._TIMEOUT_MS)
+        return toast
+
+
+class LingmoDialog(QDialog):
+    """主题化模态确认对话框（危险操作二次确认用）。
+
+    用法::
+
+        dlg = LingmoDialog(self, "确认抹盘？",
+                          "这将清除 /dev/sdb 上的全部数据。", danger=True)
+        dlg.exec()
+        if dlg.result == LingmoDialog.CONFIRMED: ...
+    """
+
+    CONFIRMED = 1
+    CANCELLED = 0
+
+    def __init__(self, parent: QWidget | None = None, title: str = "",
+                 message: str = "", danger: bool = False):
+        super().__init__(parent)
+        from gui.theme_qt import get_theme
+        v = get_theme().values
+        self.setWindowTitle(title)
+        self.setModal(True)
+        self.setMinimumWidth(380)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 20, 20, 16)
+        lay.setSpacing(12)
+
+        t = QLabel(title)
+        f = QFont("Microsoft YaHei", 14)
+        f.setBold(True)
+        t.setFont(f)
+        lay.addWidget(t)
+
+        m = QLabel(message)
+        m.setWordWrap(True)
+        m.setStyleSheet(f"color: {v['fg_2']};")
+        lay.addWidget(m)
+
+        row = QHBoxLayout()
+        row.addStretch()
+        cancel = QPushButton("取消")
+        cancel.clicked.connect(lambda: self.done(LingmoDialog.CANCELLED))
+        confirm = QPushButton("确认")
+        if danger:
+            confirm.setProperty("danger", True)
+            confirm.setText("确认抹除")
+        confirm.clicked.connect(lambda: self.done(LingmoDialog.CONFIRMED))
+        row.addWidget(cancel)
+        row.addWidget(confirm)
+        lay.addLayout(row)
+
+
+class LingmoProgress(QWidget):
+    """带标签的主题化进度条（安装进度 / 任务进度）。"""
+
+    def __init__(self, parent: QWidget | None = None,
+                 label: str = ""):
+        super().__init__(parent)
+        from gui.theme_qt import get_theme
+        v = get_theme().values
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(4)
+        self._lbl = QLabel(label)
+        self._lbl.setStyleSheet(f"color: {v['fg_2']}; font-size: 11px;")
+        self.bar = QProgressBar()
+        self.bar.setTextVisible(False)
+        self.bar.setFixedHeight(8)
+        self.bar.setStyleSheet(
+            f"QProgressBar {{ background: {v['surface_3']};"
+            f" border-radius: 4px; }}"
+            f"QProgressBar::chunk {{ background: {v['accent']};"
+            f" border-radius: 4px; }}"
+        )
+        lay.addWidget(self._lbl)
+        lay.addWidget(self.bar)
+
+    def set_label(self, text: str) -> None:
+        self._lbl.setText(text)
+
+    def set_value(self, pct: int) -> None:
+        self.bar.setValue(max(0, min(100, int(pct))))
+
+
+class LingmoButtonRow(QWidget):
+    """底部操作行：上一步 + 状态 + 主按钮。
+
+    主按钮文字随阶段变化（下一步 / 开始安装 / 完成）。
+    """
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        from gui.theme_qt import get_theme
+        v = get_theme().values
+        self.setStyleSheet(
+            f"background: {v['bg']};"
+            f" border-top: 1px solid {v['border']};"
+        )
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(16, 12, 16, 12)
+        lay.setSpacing(12)
+
+        self.back_btn = QPushButton("← 上一步")
+        self.back_btn.setEnabled(False)
+        self.status_lbl = QLabel("")
+        self.status_lbl.setStyleSheet(f"color: {v['fg_2']};")
+        self.next_btn = QPushButton("下一步 →")
+        lay.addWidget(self.back_btn)
+        lay.addStretch()
+        lay.addWidget(self.status_lbl)
+        lay.addWidget(self.next_btn)
+
+    def set_status(self, text: str, kind: str = "info") -> None:
+        """设置状态文字（info/success/warning/danger 上色）。"""
+        from gui.theme_qt import get_theme
+        v = get_theme().values
+        color = {"success": v["success"], "warning": v["warning"],
+                 "danger": v["danger"]}.get(kind, v["fg_2"])
+        self.status_lbl.setStyleSheet(f"color: {color};")
+        self.status_lbl.setText(text)
+
+    def set_nav_state(self, can_back: bool, next_text: str,
+                      next_enabled: bool = True) -> None:
+        self.back_btn.setEnabled(can_back)
+        self.next_btn.setText(next_text)
+        self.next_btn.setEnabled(next_enabled)
