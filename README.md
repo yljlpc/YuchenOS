@@ -143,3 +143,42 @@ bash scripts/make-selftest-iso.sh build/selftest
 # 4. 静态回归（无需 QEMU）
 bash scripts/regress_iso.sh build/selftest/yuchenos-selftest.iso --no-qemu
 ```
+
+## 图标系统（雨晨图标设计规范）
+
+所有软件图标遵循 **MIUI/HyperOS 渐变圆角方形** 风格，规范见 [`docs/ICON_SPEC.md`](./docs/ICON_SPEC.md)。
+
+### 生成新图标
+
+```bash
+# 方式一：自动从 Lucide 获取路径数据（推荐）
+python3 scripts/gen_icons.py --name calendar --auto --palette advanced
+
+# 方式二：快捷脚本
+./scripts/icon-gen.sh calendar advanced
+
+# 查看可用配色方案
+python3 scripts/gen_icons.py --list-palettes
+
+# 自定义输出目录
+python3 scripts/gen_icons.py --name printer --paths '<path d="..." />' --output ./my_icons/
+```
+
+### 现有图标清单
+
+| 名称 | 配色 | 用途 |
+|------|------|------|
+| welcome | 珊瑚红→深红 | 欢迎页 |
+| language | 青绿→深青 | 语言选择 |
+| keyboard | 紫罗兰→深紫 | 键盘布局 |
+| disk | 粉红→玫红 | 磁盘分区 |
+| mirror | 天蓝→青色 | 软件源 |
+| user | 粉橘→金黄 | 用户设置 |
+| advanced | 淡紫→粉紫 | 高级选项 |
+| peripheral | 薄荷绿→浅青 | 设备体检 |
+| install | 暖杏→桃色 | 安装执行 |
+| done | 翠绿→亮绿 | 完成状态 |
+| arrow-left | 银灰→深蓝 | 返回 |
+| arrow-right | 紫罗兰→深紫 | 前进 |
+
+自动生成图标保存在 `gui/icons/ui_style/*.svg`。
