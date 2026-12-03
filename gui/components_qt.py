@@ -30,7 +30,6 @@ from PySide6.QtGui import (
     QLinearGradient,
     QMouseEvent,
     QPainter,
-    QPalette,
 )
 from PySide6.QtWidgets import (
     QApplication,
@@ -112,7 +111,7 @@ class LingmoWindow(QWidget):
         theme = get_theme()
         self.setStyleSheet(f"""
             LingmoWindow {{
-                background-color: {theme._palette.color(QPalette.Window).name()};
+                background-color: {theme.values["bg"]};
                 border-radius: {self._radius}px;
             }}
         """)
