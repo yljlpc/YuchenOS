@@ -459,6 +459,32 @@ class YuchenInstallerQt(QMainWindow):
         card.add_widget(self.user_v)
         self.body_layout.addWidget(card)
 
+        # 密码设置（参照 deepin v25 密码强度检查）
+        pwd_card = LingmoCard("用户密码")
+        pwd_row = QHBoxLayout()
+        pwd_row.addWidget(QLabel("密码:"))
+        self.pwd_v = QLineEdit()
+        self.pwd_v.setEchoMode(QLineEdit.Password)
+        self.pwd_v.textChanged.connect(self._check_pwd_strength)
+        pwd_row.addWidget(self.pwd_v, 1)
+        pwd_card.add_layout(pwd_row)
+
+        confirm_row = QHBoxLayout()
+        confirm_row.addWidget(QLabel("确认:"))
+        self.pwd_confirm_v = QLineEdit()
+        self.pwd_confirm_v.setEchoMode(QLineEdit.Password)
+        self.pwd_confirm_v.textChanged.connect(self._check_pwd_match)
+        confirm_row.addWidget(self.pwd_confirm_v, 1)
+        pwd_card.add_layout(confirm_row)
+
+        # 密码强度指示
+        self.pwd_strength_lbl = QLabel("")
+        self.pwd_strength_lbl.setStyleSheet(
+            f"color: {self._theme.values['fg_3']}; background: transparent;"
+        )
+        pwd_card.add_widget(self.pwd_strength_lbl)
+        self.body_layout.addWidget(pwd_card)
+
         # 主机名配置（参照 deepin v25 网络配置）
         host_card = LingmoCard("系统主机名")
         self.hostname_v = QLineEdit(self.w.hostname)
@@ -1081,6 +1107,58 @@ class YuchenInstallerQt(QMainWindow):
                 self.title_lbl.setPixmap(icon.pixmap(20, 20))
         self.title_lbl.setText(f"YuchenOS 安装向导 — {title}")
 
+    def _check_pwd_strength(self):
+        """密码强度检查（参照 deepin v25 密码强度指示）。"""
+        if not hasattr(self, "pwd_v"):
+            return
+        pwd = self.pwd_v.text()
+        if not pwd:
+            self.pwd_strength_lbl.setText("")
+            return
+        score = 0
+        if len(pwd) >= 8:
+            score += 1
+        if len(pwd) >= 12:
+            score += 1
+        if any(c.islower() for c in pwd):
+            score += 1
+        if any(c.isupper() for c in pwd):
+            score += 1
+        if any(c.isdigit() for c in pwd):
+            score += 1
+        if any(not c.isalnum() for c in pwd):
+            score += 1
+        levels = [
+            ("弱", "danger"),
+            ("一般", "warning"),
+            ("中等", "warning"),
+            ("良好", "success"),
+            ("强", "success"),
+            ("非常强", "success"),
+        ]
+        text, color = levels[min(score, len(levels) - 1)]
+        self.pwd_strength_lbl.setText(f"密码强度：{text}")
+        self.pwd_strength_lbl.setStyleSheet(
+            f"color: {self._theme.values[color]}; background: transparent;"
+        )
+
+    def _check_pwd_match(self):
+        """密码确认匹配检查。"""
+        if not hasattr(self, "pwd_v") or not hasattr(self, "pwd_confirm_v"):
+            return
+        pwd = self.pwd_v.text()
+        confirm = self.pwd_confirm_v.text()
+        if not confirm:
+            return
+        if pwd == confirm:
+            self.pwd_strength_lbl.setStyleSheet(
+                f"color: {self._theme.values['success']}; background: transparent;"
+            )
+        else:
+            self.pwd_strength_lbl.setStyleSheet(
+                f"color: {self._theme.values['danger']}; background: transparent;"
+            )
+
     def _collect_form(self) -> None:
         """将 UI 控件的值写回 wizard 实例。"""
         w = self.w
@@ -1101,6 +1179,8 @@ class YuchenInstallerQt(QMainWindow):
             w.source_rootfs = self.mir_v.text()
         if hasattr(self, "user_v"):
             w.first_user = self.user_v.text() or "yuchen"
+        if hasattr(self, "pwd_v"):
+            w.user_password = self.pwd_v.text()
         if hasattr(self, "hostname_v"):
             w.hostname = self.hostname_v.text().strip() or "yuchenos"
         if hasattr(self, "efi_v"):

@@ -180,6 +180,7 @@ class InstallPlan:
     bootloader: str = "grub"  # grub
     boot_mode: str = "uefi"   # uefi | bios
     first_user: str = ""
+    user_password: str = ""         # 用户密码（参照 deepin v25 密码强度检查）
     root_fs: str = "ext4"     # ext4 | btrfs
     dry_run: bool = True
     actions: list = field(default_factory=list)
@@ -284,6 +285,8 @@ def _config_cmds(plan: InstallPlan) -> list[str]:
     ]
     if plan.first_user:
         cmds.append(f"chroot {mnt} useradd -m -s /bin/bash {plan.first_user}")
+        if plan.user_password:
+            cmds.append(f"chroot {mnt} echo '{plan.first_user}:{plan.user_password}' | chpasswd")
     # 开机进图形界面
     cmds.append(f"chroot {mnt} systemctl set-default graphical.target")
 
@@ -317,6 +320,7 @@ def _config_cmds(plan: InstallPlan) -> list[str]:
 def build_plan(target_root: str, target_efi: str = "",
                target_swap: str = "", source_rootfs: str = "",
                boot_mode: str = "uefi", first_user: str = "",
+               user_password: str = "",
                dry_run: bool = True, root_fs: str = "ext4",
                target_rootfs_dir: str = "",
                encrypted: bool = False) -> InstallPlan:
@@ -328,7 +332,7 @@ dry_run=True returns command list without executing; allow_write=False prevents 
     plan = InstallPlan(
         target_root=target_root, target_efi=target_efi, target_swap=target_swap,
         source_rootfs=source_rootfs, boot_mode=boot_mode,
-        first_user=first_user, root_fs=root_fs, dry_run=dry_run,
+        first_user=first_user, user_password=user_password, root_fs=root_fs, dry_run=dry_run,
         encrypted=encrypted,
     )
     # 写盘前的双预检 —— 这是拦住「装完才炸」的唯一时机

@@ -38,6 +38,7 @@ class Wizard:
     boot_mode: str = "uefi"       # 依硬件自动判定
     mirror: str = ""
     first_user: str = "yuchen"
+    user_password: str = ""          # 用户密码（参照 deepin v25 密码强度检查）
     source_rootfs: str = ""
     allow_write: bool = False
     # 新增扩展选项
@@ -143,6 +144,7 @@ class Wizard:
             return False
         self.install_log = []  # 重置日志
         self.install_log.append(f"语言：{self.lang}  键盘：{self.keymap}  时区：{self.timezone}  主机名：{self.hostname}")
+        self.install_log.append(f"用户：{self.first_user}  密码：{'已设置' if self.user_password else '未设置'}")
         # 安装前重扫外设：覆盖安装期间才接入的设备（如中途插上的水冷）
         self.scan_peripherals(force=True)
         self.install_log.append("=== 阶段 1/3：分区 ===")
@@ -179,7 +181,8 @@ class Wizard:
         self.ip = install.build_plan(
             target_root=root_dev, target_efi=efi_dev, target_swap=swap_dev,
             source_rootfs=self.source_rootfs, boot_mode=self.boot_mode,
-            first_user=self.first_user, dry_run=not self.allow_write,
+            first_user=self.first_user, user_password=self.user_password,
+            dry_run=not self.allow_write,
             root_fs=self.root_fs, encrypted=self.use_luks,
         )
         install.execute(self.ip, allow_write=self.allow_write)
