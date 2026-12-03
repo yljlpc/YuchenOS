@@ -16,7 +16,7 @@ from __future__ import annotations
 from typing import Dict, Optional
 
 from PySide6.QtCore import Qt, QRectF
-from PySide6.QtGui import QColor, QFont, QBrush, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QBrush, QPainter, QPen, QPalette
 from PySide6.QtWidgets import QApplication
 
 
@@ -108,12 +108,12 @@ class QtTheme:
         self._palette.setColor(QPalette.WindowText, QColor(base["fg"]))
         self._palette.setColor(QPalette.Base, QColor(base["surface_1"]))
         self._palette.setColor(QPalette.AlternateBase, QColor(base["surface_2"]))
-        self._palette.setColor(QPalette.ToolTipBase, QColor(base["accent"]))
+        self._palette.setColor(QPalette.ToolTipBase, color)
         self._palette.setColor(QPalette.ToolTipText, QColor(base["fg_on_dark"]))
         self._palette.setColor(QPalette.Text, QColor(base["fg"]))
         self._palette.setColor(QPalette.Button, QColor(base["surface_1"]))
         self._palette.setColor(QPalette.ButtonText, QColor(base["fg"]))
-        self._palette.setColor(QPalette.PrimaryButtonHighlight, color)
+        self._palette.setColor(QPalette.Highlight, color)
         self._palette.setColor(QPalette.Link, color)
         
         # 功能色
@@ -121,7 +121,7 @@ class QtTheme:
         self.warning = QColor(base["warning"])
         self.danger = QColor(base["danger"])
         self.info = QColor(base["info"])
-        
+
         # Accent 变体
         self.accent_color = color
         hover_l = min(ac["l"] + 6, 90)
@@ -172,6 +172,31 @@ class QtTheme:
         """将主题应用到整个应用程序。"""
         app.setPalette(self._palette)
         app.setStyleSheet(self._stylesheet)
+
+    @property
+    def values(self) -> dict:
+        """返回主题值字典，兼容 Tkinter 风格的 .values 访问。"""
+        base = _get_base_colors(self.mode)
+        ac = ACCENT_TABLE[self.accent]
+        return {
+            "bg": base["bg"],
+            "surface_1": base["surface_1"],
+            "surface_2": base["surface_2"],
+            "surface_3": base["surface_3"],
+            "fg": base["fg"],
+            "fg_2": base["fg_2"],
+            "fg_3": base["fg_3"],
+            "fg_on_dark": base["fg_on_dark"],
+            "border": base["border"],
+            "topbar_bg": base["topbar_bg"],
+            "accent": self.accent_color.name(),
+            "accent_hover": self.accent_hover.name(),
+            "accent_press": self.accent_press.name(),
+            "success": base["success"],
+            "warning": base["warning"],
+            "danger": base["danger"],
+            "info": base["info"],
+        }
 
 
 # 辅助函数
