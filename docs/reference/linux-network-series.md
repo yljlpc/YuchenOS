@@ -2351,3 +2351,109 @@ MMIO（Memory-Mapped I/O）即"I/O 内存"：外设寄存器映射进内存地�
 | relaxed 版本按需使用 | `core/shirudo.py` 就绪检查 | 无屏障快路径 vs 有屏障安全路径 |
 | 区域申请防冲突 | `core/partitioning.py` 区域互斥 | 资源占用标记防并发冲突 |
 | 物理/虚拟地址分离 | `core/payloadcheck.py` 偏移解析 | 物理布局与逻辑访问的映射层 |
+
+---
+
+## 37. VFS 虚拟文件系统与四大对象（来源：嵌入式软件开发交流）
+
+### VFS 的存在意义
+
+每个实际文件系统（ext2/ext3/fat32/ntfs）有自己的组织方法和操作方法，用户不可能全懂。**VFS 作为中间层**：
+- 对上层屏蔽底层不同调用方法，提供统一接口（read/write → sys_read/sys_write，按实际文件系统分发）
+- 对不同文件系统组织管理
+- 只存在于内存中，系统初始化时构造 VFS 目录树（源码中的 namespace）
+
+**核心机制：钩子结构**——VFS 提供抽象 struct，具体文件系统把自己的字段和函数填充进去，解决异构问题。（内核很多子系统都用了这种机制。）
+
+### 四大对象总览
+
+| 对象 | 粒度 | 一句话 |
+|------|------|--------|
+| super_block | 一个文件系统（一个分区） | 文件系统的"总控" |
+| inode | 一个文件（元数据） | 文件的身份与属性 |
+| dentry | 一个路径分量 | 路径解析的缓存节点 |
+| file | 一次打开的实例 | 进程视角的"打开的文件" |
+
+### 1. 超级块 super_block
+
+| 字段 | 说明 |
+|------|------|
+| `s_list` | 超级块链表（所有 super_block 用 list_head 串起来） |
+| `s_dev` | 块设备标识符（如 /dev/hda1 → 0x301） |
+| `s_blocksize_bits` / `s_blocksize` | 数据块大小（512B = 9 bits） |
+| `s_maxbytes` | 允许的最大文件大小 |
+| `s_type` | 文件系统**类型**（ext2 还是 fat32——类型 ≠ 文件系统，一个类型下可有很多 super_block） |
+| `s_op` | super_operations 函数集（超级块操作） |
+| `s_flags` / `s_magic` | 安装标识 / 文件系统魔数标识 |
+| `s_root` | 安装目录的 dentry |
+| `s_umount` | 超级块读写同步信号量 |
+| `s_count` / `s_active` | 使用计数 / 引用计数 |
+| `s_fs_info` | 文件系统私有信息 |
+| `s_dentry_lru` / `s_inode_lru` | dentry/inode 的 LRU 链表 |
+
+super_operations 关键方法：`alloc_inode`/`destroy_inode`（inode 生命周期）、`dirty_inode`/`write_inode`（写回）、`sync_fs`（同步）、`statfs`（统计）、`remount_fs`（重新挂载）。
+
+### 2. inode（索引节点）
+
+- 文件元数据的载体：大小、权限、时间戳、数据块位置
+- 一个文件一个 inode（**文件系统类型下 inode 编号唯一**）
+- inode 链表挂在本超级块的 `s_inodes` 上
+
+### 3. dentry（目录项）
+
+- 路径解析的产物：/a/b/c 中每个分量一个 dentry
+- dentry 缓存：加速路径查找（避免每次都走磁盘）
+- 匿名 dentry（s_anon）：NFS 导出等场景
+
+### 4. file（打开的文件实例）
+
+| 字段 | 说明 |
+|------|------|
+| `f_path` / `f_dentry` | 路径与 dentry |
+| `f_op` | file_operations 操作表 |
+| `f_count` | 使用计数（归零触发 release） |
+| `f_flags` / `f_mode` | 打开标志 / 访问模式 |
+| `f_pos` | 当前文件位移量 |
+| `f_ra` | 预读状态 |
+| `f_mapping` | 页缓存映射 |
+
+**file 是"文件的一个打开实例"**——同一文件可被多进程各自打开，各持有独立 file（独立 f_pos）。
+
+### files_struct（进程的文件表）
+
+一个进程同时处理多个文件 → `files_struct` 管理所有打开的 file：
+
+| 字段 | 说明 |
+|------|------|
+| `fd` | 文件对象指针数组（超 NR_OPEN_DEFAULT 时重新分配） |
+| `max_fds` | 当前最大 fd 数 |
+| `next_fd` | 已分配最大 fd + 1 |
+| `open_fds` / `close_on_exec` | 打开集合 / exec 时关闭集合 |
+
+### file_operations（驱动最熟悉的操作表）
+
+| 方法 | 系统调用 | 作用 |
+|------|---------|------|
+| `owner` | — | 拥有此操作表的模块（THIS_MODULE） |
+| `llseek` | lseek | 设置偏移量 |
+| `read` / `write` | read/write | 读写 |
+| `open` | open | 打开并关联 inode |
+| `release` | close | f_count 归零时释放 |
+| `mmap` | mmap | 映射到地址空间 |
+| `fsync` | fsync | 缓冲数据写回磁盘 |
+| `poll` | poll | 轮询 |
+| `unlocked_ioctl` | ioctl | 控制命令 |
+| `flock` | flock | 文件锁 |
+
+### 与 YuchenOS 的关联
+
+| VFS 知识点 | 项目融入 | 说明 |
+|-----------|---------|------|
+| 抽象 struct + 钩子填充解决异构 | `core/network.py` MediaSource 枚举 | 统一接口 + 具体实现填充 |
+| s_type 类型 vs 实例区分 | `core/hardware.py` 磁盘探测 | 文件系统类型（ext4/btrfs）≠ 具体分区实例 |
+| superblock 是分区总控 | `core/payloadcheck.py` ext4 superblock 解析 | 直接解析 s_magic/s_blocks_count 的就是 super_block |
+| dentry 缓存加速路径解析 | `core/install.py` 挂载点查找 | 路径解析结果缓存，避免重复计算 |
+| file 是打开实例（多进程独立 f_pos） | `core/partitioning.py` 分区操作句柄 | 每实例独立位移量/状态 |
+| f_count 归零触发 release | `core/auto_update.py` 清理器 | 引用计数归零自动清理 |
+| inode 是文件身份 | `core/payloadcheck.py` four_coordinates | 产物版本/身份坐标 ↔ inode 唯一性 |
+| LRU 链表管理 dentry/inode | `core/colddata.py` 冷数据探测 | LRU 淘汰 ↔ 冷热数据判定 |
