@@ -43,12 +43,16 @@ class Wizard:
     swap_size: str = "auto"        # 0 | auto | <N>G
     home_pct: int = 70            # hbsplit 模式下根分区百分比
     use_luks: bool = False         # 启用 LUKS2 全盘加密
+    grub_timeout: int = 5          # GRUB 菜单超时（秒）
+    grub_theme: str = "auto"       # GRUB 主题：auto | YuchenOS | deepin | simple
+    pkg_profile: int = 0           # 软件包配置档：0=标准 1=最小 2=完整
     # 运行时
     disks: list = field(default_factory=list)
     plan: partitioning.PartitionPlan | None = None
     ip: install.InstallPlan | None = None
     errors: list = field(default_factory=list)
     peripherals: list = field(default_factory=list)   # 外设体检结论
+    install_log: list = field(default_factory=list)   # 安装日志（实时追加）
     _disks_loaded: bool = False
     _peripherals_scanned: bool = False   # 外设是否已扫过（不能靠列表是否为空判断）
 
@@ -135,8 +139,10 @@ class Wizard:
         """生成分区 + 复制 + 引导计划并执行（默认 dry-run）。"""
         if not self.validate():
             return False
+        self.install_log = []  # 重置日志
         # 安装前重扫外设：覆盖安装期间才接入的设备（如中途插上的水冷）
         self.scan_peripherals(force=True)
+        self.install_log.append("=== 阶段 1/3：分区 ===")
         # 分区计划
         try:
             self.plan = partitioning.make_plan(
@@ -148,9 +154,12 @@ class Wizard:
             )
         except (PermissionError, ValueError) as e:
             self.errors.append(str(e))
+            self.install_log.append(f"✗ 分区失败：{e}")
             return False
         partitioning.execute(self.plan, allow_write=self.allow_write)
+        self.install_log.extend(self.plan.log)
 
+        self.install_log.append("=== 阶段 2/3：复制系统 ===")
         # 复制 + 引导计划：目标分区 = 计划里的 mount_table 中 "/" 对应设备
         root_dev = next(
             (f"/dev/{k}" for k, v in self.plan.mount_table.items() if v == "/"),
@@ -171,7 +180,14 @@ class Wizard:
             root_fs=self.root_fs, encrypted=self.use_luks,
         )
         install.execute(self.ip, allow_write=self.allow_write)
+        self.install_log.extend(self.ip.log)
+
+        self.install_log.append("=== 阶段 3/3：引导器 ===")
         self.stage = "DONE"
+        if self.errors:
+            self.install_log.append(f"✗ 安装失败：{'；'.join(self.errors)}")
+        else:
+            self.install_log.append("✓ 安装完成")
         return not self.errors
 
     def summary(self) -> dict:
@@ -187,6 +203,9 @@ class Wizard:
             "root_fs": self.root_fs,
             "swap_size": self.swap_size,
             "use_luks": self.use_luks,
+            "grub_timeout": self.grub_timeout,
+            "grub_theme": self.grub_theme,
+            "pkg_profile": self.pkg_profile,
             "errors": self.errors,
             "partition_log": self.plan.log if self.plan else [],
             "install_report": rep,

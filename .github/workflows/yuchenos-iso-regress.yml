@@ -424,6 +424,22 @@ jobs:
           set -o pipefail
           python3 tests/test_luks_plan.py 2>&1 | tee /tmp/st_luks_plan.log
 
+      - name: "Self-test: System requirements pre-check"
+        id: st_syscheck
+        continue-on-error: true
+        working-directory: repo
+        run: |
+          set -o pipefail
+          python3 tests/test_syscheck.py 2>&1 | tee /tmp/st_syscheck.log
+
+      - name: "Self-test: Multi-boot detection"
+        id: st_multiboot
+        continue-on-error: true
+        working-directory: repo
+        run: |
+          set -o pipefail
+          python3 tests/test_multiboot.py 2>&1 | tee /tmp/st_multiboot.log
+
       - name: "Self-test: Mirror source detection"
         id: st_mirror_detect
         continue-on-error: true

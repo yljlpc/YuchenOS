@@ -42,6 +42,7 @@ from PySide6.QtWidgets import (
 )
 
 from core import hardware, mirror_detect, network, peripheral, wizard
+from core import syscheck, multiboot
 from gui.components_qt import (
     LingmoButtonRow,
     LingmoCard,
@@ -195,7 +196,97 @@ class YuchenInstallerQt(QMainWindow):
             f"color: {v['fg']}; background: transparent;"
         )
         self.body_layout.addWidget(intro)
+
+        # 系统要求预检（参照 deepin v25 硬件检测）
+        self._syscheck_card()
+
+        # 多系统引导检测（参照 openKylin v3.0 双系统支持）
+        self._multiboot_card()
+
         self._disk_summary_card()
+
+    def _syscheck_card(self):
+        """系统要求预检卡片（参照 deepin v25 硬件检测）。"""
+        v = self._theme.values
+        report = syscheck.check_all()
+        s = report.summary()
+        card = LingmoCard(f"系统要求预检（{s['pass']}通过 / {s['warn']}警告 / {s['fail']}失败）")
+
+        for r in report.results:
+            icon = {"pass": "✓", "warn": "⚠", "fail": "✗", "info": "○"}.get(r.level, "?")
+            color = {
+                "pass": v["success"], "warn": v["warning"],
+                "fail": v["danger"], "info": v["info"],
+            }.get(r.level, v["fg_2"])
+            line = QLabel(f"  {icon} [{r.category}] {r.name}: {r.value}")
+            line.setStyleSheet(
+                f"color: {color}; background: transparent; font-size: 12px;"
+            )
+            card.add_widget(line)
+            if r.detail:
+                detail = QLabel(f"     {r.detail}")
+                detail.setStyleSheet(
+                    f"color: {v['fg_3']}; background: transparent; font-size: 11px;"
+                )
+                card.add_widget(detail)
+            if r.suggestion:
+                sug = QLabel(f"     → {r.suggestion}")
+                sug.setStyleSheet(
+                    f"color: {v['warning']}; background: transparent; font-size: 11px;"
+                )
+                card.add_widget(sug)
+
+        if s["has_fail"]:
+            warn_lbl = QLabel("⚠ 存在不通过项，可能影响安装体验")
+            warn_lbl.setStyleSheet(
+                f"color: {v['danger']}; background: transparent; font-weight: bold;"
+            )
+            card.add_widget(warn_lbl)
+
+        self.body_layout.addWidget(card)
+
+    def _multiboot_card(self):
+        """多系统引导检测卡片（参照 openKylin v3.0 双系统支持）。"""
+        v = self._theme.values
+        report = multiboot.detect_multiboot(devices=self.w.disks and
+                                             [d.name for d in self.w.disks] or None)
+        s = report.summary()
+        card = LingmoCard(f"多系统引导检测（检测到 {s['total']} 个其他系统）")
+
+        if s["total"] == 0:
+            info = QLabel("未检测到其他已安装的操作系统。")
+            info.setStyleSheet(
+                f"color: {v['fg_2']}; background: transparent;"
+            )
+            card.add_widget(info)
+        else:
+            for os_info in report.detected:
+                icon = {"windows": "🪟", "linux": "🐧", "macos": "", "unknown": "?"}.get(
+                    os_info.type, "?"
+                )
+                line = QLabel(
+                    f"  {icon} {os_info.name}  [{os_info.type}]"
+                    f"  分区: {os_info.partition}  ({os_info.fs_type})"
+                )
+                line.setStyleSheet(
+                    f"color: {v['fg']}; background: transparent; font-size: 12px;"
+                )
+                card.add_widget(line)
+                if os_info.efi_entry:
+                    efi = QLabel(f"     EFI 条目: {os_info.efi_entry}")
+                    efi.setStyleSheet(
+                        f"color: {v['fg_3']}; background: transparent; font-size: 11px;"
+                    )
+                    card.add_widget(efi)
+
+        if s["needs_grub_update"]:
+            sug = QLabel("✓ 安装后需运行 update-grub 以识别其他系统")
+            sug.setStyleSheet(
+                f"color: {v['success']}; background: transparent; font-size: 12px;"
+            )
+            card.add_widget(sug)
+
+        self.body_layout.addWidget(card)
 
     def _page_language(self):
         card = LingmoCard("系统语言")
@@ -365,6 +456,48 @@ class YuchenInstallerQt(QMainWindow):
         self.luks_v.setChecked(self.w.use_luks)
         luks_card.add_widget(self.luks_v)
         self.body_layout.addWidget(luks_card)
+
+        # GRUB 自定义（参照 deepin v25 引导器配置）
+        grub_card = LingmoCard("GRUB 引导器")
+        grub_row = QHBoxLayout()
+        grub_row.addWidget(QLabel("菜单超时:"))
+        self.grub_timeout_v = QSpinBox()
+        self.grub_timeout_v.setRange(0, 30)
+        self.grub_timeout_v.setValue(5)
+        self.grub_timeout_v.setSuffix(" 秒")
+        grub_row.addWidget(self.grub_timeout_v, 1)
+        grub_card.add_layout(grub_row)
+
+        grub_theme_row = QHBoxLayout()
+        grub_theme_row.addWidget(QLabel("主题:"))
+        self.grub_theme_v = QComboBox()
+        self.grub_theme_v.addItems(["auto", "YuchenOS", "deepin", "simple"])
+        self.grub_theme_v.setCurrentText("auto")
+        grub_theme_row.addWidget(self.grub_theme_v, 1)
+        grub_card.add_layout(grub_theme_row)
+        self.body_layout.addWidget(grub_card)
+
+        # 软件包配置档（参照 openKylin v3.0 包选择）
+        pkg_card = LingmoCard("软件包配置档")
+        self.pkg_profile_v = QComboBox()
+        self.pkg_profile_v.addItems([
+            "标准（桌面环境 + 常用工具）",
+            "最小（仅核心系统）",
+            "完整（含开发工具链）",
+        ])
+        self.pkg_profile_v.setCurrentIndex(0)
+        pkg_card.add_widget(self.pkg_profile_v)
+
+        pkg_note = QLabel(
+            "标准：桌面环境 + 浏览器 + 文件管理器 + 常用工具\n"
+            "最小：仅核心系统 + 基础命令行工具\n"
+            "完整：标准 + 编译器 + 调试器 + 容器工具"
+        )
+        pkg_note.setStyleSheet(
+            f"color: {self._theme.values['fg_3']}; background: transparent;"
+        )
+        pkg_card.add_widget(pkg_note)
+        self.body_layout.addWidget(pkg_card)
 
     def _page_peripheral(self):
         advices = self.w.scan_peripherals()
@@ -726,6 +859,19 @@ class YuchenInstallerQt(QMainWindow):
         cmd_card.add_widget(self.cmd_box)
         self.body_layout.addWidget(cmd_card)
 
+        # 安装日志查看器（参照 deepin v25 实时日志）
+        log_card = LingmoCard("安装日志")
+        self.install_log = QTextEdit()
+        self.install_log.setReadOnly(True)
+        self.install_log.setMaximumHeight(150)
+        self.install_log.setPlainText("（安装开始后此处显示实时日志）")
+        self.install_log.setStyleSheet(
+            f"background: {v['surface_1']}; color: {v['fg']};"
+            f" font-family: 'Monospace'; font-size: 11px;"
+        )
+        log_card.add_widget(self.install_log)
+        self.body_layout.addWidget(log_card)
+
         # 安装期间细粒度进度
         self.install_progress = LingmoProgress(label="准备安装…")
         self.body_layout.addWidget(self.install_progress)
@@ -741,6 +887,8 @@ class YuchenInstallerQt(QMainWindow):
             f"根文件系统：{rep.get('root_fs', '')}",
             f"Swap：{rep.get('swap_size', 'auto')}",
             f"磁盘加密：{'LUKS2' if rep.get('use_luks') else '无'}",
+            f"GRUB 超时：{rep.get('grub_timeout', 5)} 秒  主题：{rep.get('grub_theme', 'auto')}",
+            f"软件包配置档：{['标准', '最小', '完整'][rep.get('pkg_profile', 0)]}",
             f"写盘：{'是' if self.allow_write else '否（dry-run）'}",
         ]
         done_card = LingmoCard("安装汇总")
@@ -750,6 +898,20 @@ class YuchenInstallerQt(QMainWindow):
         )
         done_card.add_widget(lbl)
         self.body_layout.addWidget(done_card)
+
+        # 安装日志查看（参照 deepin v25 实时日志）
+        if self.w.install_log:
+            log_card = LingmoCard("安装日志")
+            log_box = QTextEdit()
+            log_box.setReadOnly(True)
+            log_box.setPlainText("\n".join(self.w.install_log))
+            log_box.setStyleSheet(
+                f"background: {v['surface_1']}; color: {v['fg']};"
+                f" font-family: 'Monospace'; font-size: 11px;"
+            )
+            log_card.add_widget(log_box)
+            self.body_layout.addWidget(log_card)
+
         ir = rep.get("install_report", {})
         if ir:
             nxt = QLabel(f"下一步：{ir.get('next', '')}")
@@ -877,6 +1039,12 @@ class YuchenInstallerQt(QMainWindow):
             w.home_pct = self.home_v.value()
         if hasattr(self, "luks_v"):
             w.use_luks = self.luks_v.isChecked()
+        if hasattr(self, "grub_timeout_v"):
+            w.grub_timeout = self.grub_timeout_v.value()
+        if hasattr(self, "grub_theme_v"):
+            w.grub_theme = self.grub_theme_v.currentText()
+        if hasattr(self, "pkg_profile_v"):
+            w.pkg_profile = self.pkg_profile_v.currentIndex()
         if hasattr(self, "layout_v"):
             w.disk_layout = self.layout_v.currentText()
 
