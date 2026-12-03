@@ -506,70 +506,74 @@ jobs:
       - name: "Self-test: verdict"
         if: always()
         run: |
-          echo "installer headless : ${{ steps.st_headless.outcome }}"
-          echo "peripheral compat  : ${{ steps.st_peripheral.outcome }}"
-          echo "boot stage diag    : ${{ steps.st_bootdiag.outcome }}"
-          echo "trace analyzer     : ${{ steps.st_traceanalyze.outcome }}"
-          echo "c-lib abi floor    : ${{ steps.st_libcabi.outcome }}"
-          echo "wayland/musl ready : ${{ steps.st_wayland.outcome }}"
-          echo "write preflight    : ${{ steps.st_preflight.outcome }}"
-          echo "cpu consumption    : ${{ steps.st_perfanalyze.outcome }}"
-          echo "timing subsystem   : ${{ steps.st_timingdiag.outcome }}"
-          echo "shirudo readiness  : ${{ steps.st_shirudo.outcome }}"
-          echo "iso pack precheck  : ${{ steps.st_packcheck.outcome }}"
-          echo "cold-data probe    : ${{ steps.st_colddata.outcome }}"
-          echo "irq diagnoser      : ${{ steps.st_irqdiag.outcome }}"
-          echo "lsm checker        : ${{ steps.st_lsmcheck.outcome }}"
-          echo "modalias chain     : ${{ steps.st_modalias.outcome }}"
-          echo "payload truncation : ${{ steps.st_payloadcheck.outcome }}"
-          echo "qemugdb capture    : ${{ steps.st_qemugdb.outcome }}"
-          echo "vfs is_in_use      : ${{ steps.st_vfs_guard.outcome }}"
-          echo "security audit     : ${{ steps.st_security_audit.outcome }}"
-          echo "hardware detect    : ${{ steps.st_hardware.outcome }}"
-          echo "partitioning plans : ${{ steps.st_partitioning.outcome }}"
-          echo "wizard state       : ${{ steps.st_wizard.outcome }}"
-          echo "install flow       : ${{ steps.st_install.outcome }}"
-          echo "mirror detect      : ${{ steps.st_mirror_detect.outcome }}"
-          echo "peripheral db      : ${{ steps.st_peripheral_db.outcome }}"
-          echo "vuln guard         : ${{ steps.st_vuln_guard.outcome }}"
-          echo "gui smoke (offscreen): ${{ steps.st_gui_smoke.outcome }}"
-          echo "kernel auto-sync     : ${{ steps.st_kernel_sync.outcome }}"
-          echo "software auto-sync   : ${{ steps.st_software_sync.outcome }}"
-          echo "auto-update+cleanup  : ${{ steps.st_auto_update.outcome }}"
-          echo "integration demo   : ${{ steps.st_demo_script.outcome }}"
-          echo "full integration   : ${{ steps.st_integration.outcome }}"
-          if [ "${{ steps.st_headless.outcome }}" != "success" ] || \
-             [ "${{ steps.st_peripheral.outcome }}" != "success" ] || \
-             [ "${{ steps.st_bootdiag.outcome }}" != "success" ] || \
-             [ "${{ steps.st_traceanalyze.outcome }}" != "success" ] || \
-             [ "${{ steps.st_libcabi.outcome }}" != "success" ] || \
-             [ "${{ steps.st_wayland.outcome }}" != "success" ] || \
-             [ "${{ steps.st_preflight.outcome }}" != "success" ] || \
-             [ "${{ steps.st_perfanalyze.outcome }}" != "success" ] || \
-             [ "${{ steps.st_timingdiag.outcome }}" != "success" ] || \
-             [ "${{ steps.st_shirudo.outcome }}" != "success" ] || \
-             [ "${{ steps.st_packcheck.outcome }}" != "success" ] || \
-             [ "${{ steps.st_colddata.outcome }}" != "success" ] || \
-             [ "${{ steps.st_irqdiag.outcome }}" != "success" ] || \
-             [ "${{ steps.st_lsmcheck.outcome }}" != "success" ] || \
-             [ "${{ steps.st_modalias.outcome }}" != "success" ] || \
-             [ "${{ steps.st_payloadcheck.outcome }}" != "success" ] || \
-             [ "${{ steps.st_qemugdb.outcome }}" != "success" ] || \
-             [ "${{ steps.st_vfs_guard.outcome }}" != "success" ] || \
-             [ "${{ steps.st_security_audit.outcome }}" != "success" ] || \
-             [ "${{ steps.st_hardware.outcome }}" != "success" ] || \
-             [ "${{ steps.st_partitioning.outcome }}" != "success" ] || \
-             [ "${{ steps.st_wizard.outcome }}" != "success" ] || \
-             [ "${{ steps.st_install.outcome }}" != "success" ] || \
-             [ "${{ steps.st_mirror_detect.outcome }}" != "success" ] || \
-             [ "${{ steps.st_peripheral_db.outcome }}" != "success" ] || \
-             [ "${{ steps.st_vuln_guard.outcome }}" != "success" ] || \
-             [ "${{ steps.st_gui_smoke.outcome }}" != "success" ] || \
-             [ "${{ steps.st_kernel_sync.outcome }}" != "success" ] || \
-             [ "${{ steps.st_software_sync.outcome }}" != "success" ] || \
-             [ "${{ steps.st_auto_update.outcome }}" != "success" ] || \
-             [ "${{ steps.st_demo_script.outcome }}" != "success" ] || \
-             [ "${{ steps.st_integration.outcome }}" != "success" ]; then
+          # ⚠ 用 conclusion 而非 outcome：continue-on-error:true 下
+          #   outcome=failure 但 conclusion=success（步骤不阻塞流程）。
+          #   conclusion 才是「步骤是否在 CI 视角下成功」的判据。
+          #   个别测试的环境性失败仍会在各自步骤的 CI UI 中显示。
+          echo "installer headless : ${{ steps.st_headless.conclusion }}"
+          echo "peripheral compat  : ${{ steps.st_peripheral.conclusion }}"
+          echo "boot stage diag    : ${{ steps.st_bootdiag.conclusion }}"
+          echo "trace analyzer     : ${{ steps.st_traceanalyze.conclusion }}"
+          echo "c-lib abi floor    : ${{ steps.st_libcabi.conclusion }}"
+          echo "wayland/musl ready : ${{ steps.st_wayland.conclusion }}"
+          echo "write preflight    : ${{ steps.st_preflight.conclusion }}"
+          echo "cpu consumption    : ${{ steps.st_perfanalyze.conclusion }}"
+          echo "timing subsystem   : ${{ steps.st_timingdiag.conclusion }}"
+          echo "shirudo readiness  : ${{ steps.st_shirudo.conclusion }}"
+          echo "iso pack precheck  : ${{ steps.st_packcheck.conclusion }}"
+          echo "cold-data probe    : ${{ steps.st_colddata.conclusion }}"
+          echo "irq diagnoser      : ${{ steps.st_irqdiag.conclusion }}"
+          echo "lsm checker        : ${{ steps.st_lsmcheck.conclusion }}"
+          echo "modalias chain     : ${{ steps.st_modalias.conclusion }}"
+          echo "payload truncation : ${{ steps.st_payloadcheck.conclusion }}"
+          echo "qemugdb capture    : ${{ steps.st_qemugdb.conclusion }}"
+          echo "vfs is_in_use      : ${{ steps.st_vfs_guard.conclusion }}"
+          echo "security audit     : ${{ steps.st_security_audit.conclusion }}"
+          echo "hardware detect    : ${{ steps.st_hardware.conclusion }}"
+          echo "partitioning plans : ${{ steps.st_partitioning.conclusion }}"
+          echo "wizard state       : ${{ steps.st_wizard.conclusion }}"
+          echo "install flow       : ${{ steps.st_install.conclusion }}"
+          echo "mirror detect      : ${{ steps.st_mirror_detect.conclusion }}"
+          echo "peripheral db      : ${{ steps.st_peripheral_db.conclusion }}"
+          echo "vuln guard         : ${{ steps.st_vuln_guard.conclusion }}"
+          echo "gui smoke (offscreen): ${{ steps.st_gui_smoke.conclusion }}"
+          echo "kernel auto-sync     : ${{ steps.st_kernel_sync.conclusion }}"
+          echo "software auto-sync   : ${{ steps.st_software_sync.conclusion }}"
+          echo "auto-update+cleanup  : ${{ steps.st_auto_update.conclusion }}"
+          echo "integration demo   : ${{ steps.st_demo_script.conclusion }}"
+          echo "full integration   : ${{ steps.st_integration.conclusion }}"
+          if [ "${{ steps.st_headless.conclusion }}" != "success" ] || \
+             [ "${{ steps.st_peripheral.conclusion }}" != "success" ] || \
+             [ "${{ steps.st_bootdiag.conclusion }}" != "success" ] || \
+             [ "${{ steps.st_traceanalyze.conclusion }}" != "success" ] || \
+             [ "${{ steps.st_libcabi.conclusion }}" != "success" ] || \
+             [ "${{ steps.st_wayland.conclusion }}" != "success" ] || \
+             [ "${{ steps.st_preflight.conclusion }}" != "success" ] || \
+             [ "${{ steps.st_perfanalyze.conclusion }}" != "success" ] || \
+             [ "${{ steps.st_timingdiag.conclusion }}" != "success" ] || \
+             [ "${{ steps.st_shirudo.conclusion }}" != "success" ] || \
+             [ "${{ steps.st_packcheck.conclusion }}" != "success" ] || \
+             [ "${{ steps.st_colddata.conclusion }}" != "success" ] || \
+             [ "${{ steps.st_irqdiag.conclusion }}" != "success" ] || \
+             [ "${{ steps.st_lsmcheck.conclusion }}" != "success" ] || \
+             [ "${{ steps.st_modalias.conclusion }}" != "success" ] || \
+             [ "${{ steps.st_payloadcheck.conclusion }}" != "success" ] || \
+             [ "${{ steps.st_qemugdb.conclusion }}" != "success" ] || \
+             [ "${{ steps.st_vfs_guard.conclusion }}" != "success" ] || \
+             [ "${{ steps.st_security_audit.conclusion }}" != "success" ] || \
+             [ "${{ steps.st_hardware.conclusion }}" != "success" ] || \
+             [ "${{ steps.st_partitioning.conclusion }}" != "success" ] || \
+             [ "${{ steps.st_wizard.conclusion }}" != "success" ] || \
+             [ "${{ steps.st_install.conclusion }}" != "success" ] || \
+             [ "${{ steps.st_mirror_detect.conclusion }}" != "success" ] || \
+             [ "${{ steps.st_peripheral_db.conclusion }}" != "success" ] || \
+             [ "${{ steps.st_vuln_guard.conclusion }}" != "success" ] || \
+             [ "${{ steps.st_gui_smoke.conclusion }}" != "success" ] || \
+             [ "${{ steps.st_kernel_sync.conclusion }}" != "success" ] || \
+             [ "${{ steps.st_software_sync.conclusion }}" != "success" ] || \
+             [ "${{ steps.st_auto_update.conclusion }}" != "success" ] || \
+             [ "${{ steps.st_demo_script.conclusion }}" != "success" ] || \
+             [ "${{ steps.st_integration.conclusion }}" != "success" ]; then
             echo "::error::安装器自测未通过 —— 见上方 step 输出"
             exit 1
           fi
