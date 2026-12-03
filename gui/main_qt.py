@@ -20,7 +20,7 @@ import os
 import sys
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -29,6 +29,8 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMainWindow,
     QProgressBar,
     QPushButton,
@@ -286,10 +288,64 @@ class YuchenInstallerQt(QMainWindow):
             f" background: transparent;"
         )
         self.body_layout.addWidget(lbl)
-        detail = QTextEdit()
-        detail.setReadOnly(True)
-        detail.setText("选中设备查看详情（功能开发中...）")
-        self.body_layout.addWidget(detail)
+
+        # 设备列表（点击展开详情）
+        self._dev_list = QListWidget()
+        self._dev_list.setMaximumHeight(180)
+        self._dev_list.currentRowChanged.connect(self._on_dev_select)
+        risk_colors = {
+            "high": self._theme.values["danger"],
+            "medium": self._theme.values["warning"],
+            "ok": self._theme.values["success"],
+            "low": self._theme.values["info"],
+        }
+        for a in advices:
+            risk = a.risk
+            badge = {"high": "✗", "medium": "⚠", "ok": "✓", "low": "○"}.get(risk, "?")
+            text = f"  {badge}  {a.device.display_name}  [{a.status_text}]"
+            item = QListWidgetItem(text)
+            item.setForeground(QColor(risk_colors.get(risk, self._theme.values["fg_2"])))
+            item.setData(Qt.UserRole, a)
+            self._dev_list.addItem(item)
+        self.body_layout.addWidget(self._dev_list)
+
+        # 详情区
+        self._dev_detail = QTextEdit()
+        self._dev_detail.setReadOnly(True)
+        self._dev_detail.setMaximumHeight(200)
+        self._dev_detail.setStyleSheet(
+            f"background: {self._theme.values['surface_1']};"
+            f" color: {self._theme.values['fg']};"
+        )
+        self.body_layout.addWidget(self._dev_detail)
+        if advices:
+            self._dev_list.setCurrentRow(0)
+
+    def _on_dev_select(self, row: int) -> None:
+        """设备选中时展示详情（风险/结论/可执行步骤/警告）。"""
+        if row < 0 or not hasattr(self, "_dev_list"):
+            return
+        item = self._dev_list.item(row)
+        if item is None:
+            return
+        a = item.data(Qt.UserRole)
+        if a is None:
+            return
+        lines = [f"<b>{a.device.display_name}</b>"]
+        lines.append(f"VID:PID = {a.device.vid_pid}  |  风险等级：{a.status_text}")
+        if a.device.serial:
+            lines.append(f"序列号：{a.device.serial}")
+        lines.append("")
+        lines.append(f"<b>结论：</b>{a.title}")
+        if a.actions:
+            lines.append("<b>可执行步骤：</b>")
+            for step in a.actions:
+                lines.append(f"  • {step}")
+        if a.warnings:
+            lines.append("<b>注意事项：</b>")
+            for w in a.warnings:
+                lines.append(f"  ⚠ {w}")
+        self._dev_detail.setHtml("<br>".join(lines))
 
     def _page_install(self):
         v = self._theme.values
