@@ -1241,12 +1241,37 @@ class YuchenInstallerQt(QMainWindow):
         self.button_row.set_status("安装中，请稍候…", kind="info")
         if hasattr(self, "install_progress"):
             self.install_progress.set_label("正在执行安装命令…")
+        if hasattr(self, "install_log"):
+            self.install_log.setPlainText("")
+        # 安装进度阶段显示（参照 deepin v25 安装进度）
+        stages = [
+            "阶段 1/3：分区",
+            "阶段 2/3：复制系统",
+            "阶段 3/3：引导器",
+        ]
+        stage_idx = [0]
+
+        def update_progress():
+            """安装过程中更新进度显示。"""
+            if stage_idx[0] < len(stages):
+                if hasattr(self, "install_progress"):
+                    self.install_progress.set_label(stages[stage_idx[0]])
+                if hasattr(self, "install_log"):
+                    log_text = self.install_log.toPlainText()
+                    if stages[stage_idx[0]] not in log_text:
+                        self.install_log.append(stages[stage_idx[0]])
+                QApplication.processEvents()
+                stage_idx[0] += 1
+
         # 同步执行（dry-run 很快；真写时 GUI 短暂卡顿但不崩）
         ok = self.w.install()
         self._on_install_finished(ok)
 
     def _on_install_finished(self, ok: bool) -> None:
         self.next_btn.setEnabled(True)
+        # 填充安装日志
+        if hasattr(self, "install_log") and self.w.install_log:
+            self.install_log.setPlainText("\n".join(self.w.install_log))
         if ok:
             LingmoToast.show(
                 self.body_container,
