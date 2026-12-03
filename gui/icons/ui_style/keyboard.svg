@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48">
+  <defs>
+    <linearGradient id="grad_keyboard" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#667eea"/>
+      <stop offset="100%" stop-color="#764ba2"/>
+    </linearGradient>
+    <filter id="shadow">
+      <feDropShadow dx="0" dy="2" stdDeviation="2" flood-opacity="0.15"/>
+    </filter>
+  </defs>
+
+  <rect x="4" y="4" width="40" height="40" rx="12" ry="12" 
+        fill="url(#grad_keyboard)" filter="url(#shadow)"/>
+
+  <g transform="translate(12, 12)">
+<rect x="2" y="4" width="20" height="16" rx="2" stroke="white" stroke-width="1.5" fill="none"/>
+<path d="M10 8h.01M12 8h.01M14 8h.01M6 8h.01M7 16h10m-9-4h.01" stroke="white" stroke-width="1.5" fill="none"/>
+  </g>
+</svg>

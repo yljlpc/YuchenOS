@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48">
+  <defs>
+    <linearGradient id="grad_peripheral" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#84fab0"/>
+      <stop offset="100%" stop-color="#8fd3f4"/>
+    </linearGradient>
+    <filter id="shadow">
+      <feDropShadow dx="0" dy="2" stdDeviation="2" flood-opacity="0.15"/>
+    </filter>
+  </defs>
+
+  <rect x="4" y="4" width="40" height="40" rx="12" ry="12" 
+        fill="url(#grad_peripheral)" filter="url(#shadow)"/>
+
+  <g transform="translate(12, 12)">
+<path d="M5 12.55a11 11 0 0 1 14.08 0" stroke="white" stroke-width="1.5" fill="none"/>
+<path d="M1.42 9a16 16 0 0 1 21.16 0" stroke="white" stroke-width="1.5" fill="none"/>
+<path d="M8.53 16.11a6 6 0 0 1 6.95 0" stroke="white" stroke-width="1.5" fill="none"/>
+<circle cx="12" cy="20" r="1" fill="white"/>
+  </g>
+</svg>

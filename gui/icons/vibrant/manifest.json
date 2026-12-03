@@ -1,0 +1,16 @@
+{
+  "generated_at": "2026-12-03T09:41:23+0800",
+  "count": 1,
+  "icons": [
+    {
+      "id": "lucide:globe",
+      "file": "lucide__globe.svg",
+      "source": "Lucide",
+      "license": "ISC",
+      "license_class": "permissive",
+      "homepage": "https://lucide.dev",
+      "palette": false,
+      "bytes": 288
+    }
+  ]
+}
