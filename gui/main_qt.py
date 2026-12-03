@@ -341,9 +341,16 @@ class YuchenInstallerQt(QMainWindow):
         self._disk_summary_card()
         card = LingmoCard("分区布局")
         self.layout_v = QComboBox()
-        self.layout_v.addItems(["wipe", "custom"])
+        self.layout_v.addItems(["wipe", "alongside", "custom"])
         self.layout_v.setCurrentText(self.w.disk_layout)
         card.add_widget(self.layout_v)
+        hint = QLabel(
+            "wipe: 抹除整盘安装  |  alongside: 与现有系统共存（双系统）  |  custom: 自定义分区"
+        )
+        hint.setStyleSheet(
+            f"color: {self._theme.values['fg_3']}; background: transparent;"
+        )
+        card.add_widget(hint)
         self.body_layout.addWidget(card)
 
     def _page_mirror(self):
@@ -450,10 +457,23 @@ class YuchenInstallerQt(QMainWindow):
         card = LingmoCard("首个用户名")
         self.user_v = QLineEdit(self.w.first_user)
         card.add_widget(self.user_v)
+        self.body_layout.addWidget(card)
+
+        # 主机名配置（参照 deepin v25 网络配置）
+        host_card = LingmoCard("系统主机名")
+        self.hostname_v = QLineEdit(self.w.hostname)
+        self.hostname_v.setPlaceholderText("例：yuchenos-pc（小写字母+数字+连字符）")
+        host_card.add_widget(self.hostname_v)
+        hint = QLabel("主机名将用于系统网络标识，可在安装后修改")
+        hint.setStyleSheet(
+            f"color: {self._theme.values['fg_3']}; background: transparent;"
+        )
+        host_card.add_widget(hint)
+        self.body_layout.addWidget(host_card)
+
         self.efi_v = QCheckBox("启用 UEFI 引导（存在 EFI 分区时）")
         self.efi_v.setChecked(self.w.use_efi)
-        card.add_widget(self.efi_v)
-        self.body_layout.addWidget(card)
+        self.body_layout.addWidget(self.efi_v)
 
     def _page_advanced(self):
         fs_card = LingmoCard("根文件系统")
@@ -915,6 +935,7 @@ class YuchenInstallerQt(QMainWindow):
             f"布局：{rep.get('layout', '')}",
             f"引导：{rep.get('boot_mode', '')}",
             f"语言：{rep.get('lang', '')}  时区：{rep.get('timezone', '')}",
+            f"主机名：{rep.get('hostname', 'yuchenos')}",
             f"首个用户：{rep.get('first_user', '')}",
             f"根文件系统：{rep.get('root_fs', '')}",
             f"Swap：{rep.get('swap_size', 'auto')}",
@@ -1080,6 +1101,8 @@ class YuchenInstallerQt(QMainWindow):
             w.source_rootfs = self.mir_v.text()
         if hasattr(self, "user_v"):
             w.first_user = self.user_v.text() or "yuchen"
+        if hasattr(self, "hostname_v"):
+            w.hostname = self.hostname_v.text().strip() or "yuchenos"
         if hasattr(self, "efi_v"):
             w.use_efi = self.efi_v.isChecked()
         if hasattr(self, "fs_v"):
