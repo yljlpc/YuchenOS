@@ -297,6 +297,37 @@ class YuchenInstallerQt(QMainWindow):
         card.add_widget(self.lang_v)
         self.body_layout.addWidget(card)
 
+        # 时区选择（参照 openKylin v3.0 世界地图时区）
+        tz_card = LingmoCard("时区")
+        self.tz_v = QComboBox()
+        timezones = [
+            ("Asia/Shanghai", "中国标准时间 (UTC+8)"),
+            ("Asia/Hong_Kong", "香港时间 (UTC+8)"),
+            ("Asia/Tokyo", "日本标准时间 (UTC+9)"),
+            ("Asia/Seoul", "韩国标准时间 (UTC+9)"),
+            ("Asia/Singapore", "新加坡时间 (UTC+8)"),
+            ("Asia/Bangkok", "泰国时间 (UTC+7)"),
+            ("Asia/Kolkata", "印度时间 (UTC+5:30)"),
+            ("Asia/Dubai", "海湾标准时间 (UTC+4)"),
+            ("Europe/London", "格林威治时间 (UTC+0)"),
+            ("Europe/Paris", "中欧时间 (UTC+1)"),
+            ("Europe/Moscow", "莫斯科时间 (UTC+3)"),
+            ("America/New_York", "美东时间 (UTC-5)"),
+            ("America/Chicago", "美中时间 (UTC-6)"),
+            ("America/Los_Angeles", "美西时间 (UTC-8)"),
+            ("Australia/Sydney", "悉尼时间 (UTC+10)"),
+            ("Pacific/Auckland", "新西兰时间 (UTC+12)"),
+            ("UTC", "协调世界时 (UTC)"),
+        ]
+        for tz, label in timezones:
+            self.tz_v.addItem(f"{tz}  —  {label}")
+        # 设置当前选中
+        idx = next((i for i in range(self.tz_v.count())
+                     if self.tz_v.itemText(i).startswith(self.w.timezone)), 0)
+        self.tz_v.setCurrentIndex(idx)
+        tz_card.add_widget(self.tz_v)
+        self.body_layout.addWidget(tz_card)
+
     def _page_keymap(self):
         card = LingmoCard("键盘布局")
         self.km_v = QComboBox()
@@ -883,6 +914,7 @@ class YuchenInstallerQt(QMainWindow):
             f"目标盘：{rep.get('target_disk', '')}",
             f"布局：{rep.get('layout', '')}",
             f"引导：{rep.get('boot_mode', '')}",
+            f"语言：{rep.get('lang', '')}  时区：{rep.get('timezone', '')}",
             f"首个用户：{rep.get('first_user', '')}",
             f"根文件系统：{rep.get('root_fs', '')}",
             f"Swap：{rep.get('swap_size', 'auto')}",
@@ -925,6 +957,22 @@ class YuchenInstallerQt(QMainWindow):
                 f"color: {v['danger']}; background: transparent;"
             )
             self.body_layout.addWidget(err_lbl)
+
+        # 安装完成重启提示（参照 deepin v25 安装完成页面）
+        if not rep.get("errors"):
+            reboot_card = LingmoCard("安装完成")
+            reboot_lbl = QLabel(
+                "✓ 安装已完成！\n\n"
+                "请重启计算机以启动新安装的 YuchenOS。\n"
+                "重启后首次启动将自动完成时区、用户配置和软件更新。"
+            )
+            reboot_lbl.setWordWrap(True)
+            reboot_lbl.setStyleSheet(
+                f"color: {v['success']}; background: transparent;"
+                f" font-size: 13px;"
+            )
+            reboot_card.add_widget(reboot_lbl)
+            self.body_layout.addWidget(reboot_card)
 
     def _disk_summary_card(self):
         """可用磁盘卡片（复用于 WELCOME / DISK 页）。"""
@@ -1017,6 +1065,9 @@ class YuchenInstallerQt(QMainWindow):
         w = self.w
         if hasattr(self, "lang_v"):
             w.lang = self.lang_v.currentText()
+        if hasattr(self, "tz_v"):
+            tz_text = self.tz_v.currentText()
+            w.timezone = tz_text.split("  —")[0].strip() if "  —" in tz_text else tz_text
         if hasattr(self, "km_v"):
             w.keymap = self.km_v.currentText()
         if self._disk_vars:

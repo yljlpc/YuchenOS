@@ -30,6 +30,7 @@ class Wizard:
     # 各阶段用户选择
     lang: str = "zh_CN.UTF-8"
     keymap: str = "us"
+    timezone: str = "Asia/Shanghai"  # 时区（参照 openKylin v3.0 世界地图时区选择）
     target_disk: str = ""          # 例 sdb
     disk_layout: str = "wipe"     # wipe | hbsplit | custom
     use_efi: bool = True
@@ -140,6 +141,7 @@ class Wizard:
         if not self.validate():
             return False
         self.install_log = []  # 重置日志
+        self.install_log.append(f"语言：{self.lang}  键盘：{self.keymap}  时区：{self.timezone}")
         # 安装前重扫外设：覆盖安装期间才接入的设备（如中途插上的水冷）
         self.scan_peripherals(force=True)
         self.install_log.append("=== 阶段 1/3：分区 ===")
@@ -195,6 +197,9 @@ class Wizard:
         rep = install.report(self.ip) if self.ip else {}
         return {
             "stage": self.stage,
+            "lang": self.lang,
+            "keymap": self.keymap,
+            "timezone": self.timezone,
             "target_disk": self.target_disk,
             "layout": self.disk_layout,
             "boot_mode": self.boot_mode,
