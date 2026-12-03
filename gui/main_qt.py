@@ -408,6 +408,18 @@ class YuchenInstallerQt(QMainWindow):
         card.add_widget(hint)
         self.body_layout.addWidget(card)
 
+        # 引导程序位置选择（参照 LingmoOS 引导程序位置下拉）
+        bl_card = LingmoCard("引导程序位置")
+        self.bl_location_v = QComboBox()
+        self.bl_location_v.addItem("自动检测（推荐）", "auto")
+        self.bl_location_v.addItem("主引导记录 (MBR)", "mbr")
+        self.bl_location_v.addItem("GPT 分区表", "gpt")
+        idx = next((i for i in range(self.bl_location_v.count())
+                     if self.bl_location_v.itemData(i) == self.w.bootloader_location), 0)
+        self.bl_location_v.setCurrentIndex(idx)
+        bl_card.add_widget(self.bl_location_v)
+        self.body_layout.addWidget(bl_card)
+
     def _page_mirror(self):
         # 网络接口选择（参照 deepin v25 网络配置）
         net_card = LingmoCard("网络接口")
@@ -569,6 +581,11 @@ class YuchenInstallerQt(QMainWindow):
         self.efi_v = QCheckBox("启用 UEFI 引导（存在 EFI 分区时）")
         self.efi_v.setChecked(self.w.use_efi)
         self.body_layout.addWidget(self.efi_v)
+
+        # 自动登录选项（参照 LingmoOS "不询问密码自动登录"）
+        self.auto_login_v = QCheckBox("不询问密码自动登录（开机直接进入桌面）")
+        self.auto_login_v.setChecked(self.w.auto_login)
+        self.body_layout.addWidget(self.auto_login_v)
 
     def _page_advanced(self):
         fs_card = LingmoCard("根文件系统")
@@ -1135,6 +1152,8 @@ class YuchenInstallerQt(QMainWindow):
             f"磁盘加密：{'LUKS2' if rep.get('use_luks') else '无'}",
             f"GRUB 超时：{rep.get('grub_timeout', 5)} 秒  主题：{rep.get('grub_theme', 'auto')}",
             f"软件包配置档：{['标准', '最小', '完整'][rep.get('pkg_profile', 0)]}",
+            f"自动登录：{'是' if rep.get('auto_login') else '否'}",
+            f"引导程序位置：{rep.get('bootloader_location', 'auto')}",
             f"写盘：{'是' if self.allow_write else '否（dry-run）'}",
         ]
         done_card = LingmoCard("安装汇总")
@@ -1350,10 +1369,14 @@ class YuchenInstallerQt(QMainWindow):
             w.first_user = self.user_v.text() or "yuchen"
         if hasattr(self, "pwd_v"):
             w.user_password = self.pwd_v.text()
+        if hasattr(self, "auto_login_v"):
+            w.auto_login = self.auto_login_v.isChecked()
         if hasattr(self, "hostname_v"):
             w.hostname = self.hostname_v.text().strip() or "yuchenos"
         if hasattr(self, "efi_v"):
             w.use_efi = self.efi_v.isChecked()
+        if hasattr(self, "bl_location_v"):
+            w.bootloader_location = self.bl_location_v.currentData() or "auto"
         if hasattr(self, "fs_v"):
             w.root_fs = self.fs_v.currentText()
         if hasattr(self, "swap_v"):
