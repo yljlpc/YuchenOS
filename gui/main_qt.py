@@ -454,7 +454,7 @@ class YuchenInstallerQt(QMainWindow):
         self._render()
 
     def _start_install(self) -> None:
-        """执行安装（dry-run 或真写取决于 allow_write）。"""
+        """执行安装（dry-run 或真写取决于 allow_write）。同步执行，无 QThread。"""
         if not self.w.target_disk:
             QMessageBox.warning(self, "提示", "请先在磁盘页选择目标盘")
             return
@@ -469,19 +469,9 @@ class YuchenInstallerQt(QMainWindow):
         self.next_btn.setEnabled(False)
         self.back_btn.setEnabled(False)
         self.status_lbl.setText("安装中，请稍候...")
-        # 异步执行（防止阻塞事件循环）
-        from PySide6.QtCore import QThread, Signal
-        class InstallThread(QThread):
-            finished = Signal(bool, str)
-            def __init__(self, wizard_inst):
-                super().__init__()
-                self._w = wizard_inst
-            def run(self):
-                ok = self._w.install()
-                self.finished.emit(ok, self._w.stage)
-        th = InstallThread(self.w)
-        th.finished.connect(self._on_install_finished)
-        th.start()
+        # 同步执行（dry-run 很快，真写时 GUI 会短暂卡顿但不会崩）
+        ok = self.w.install()
+        self._on_install_finished(ok, self.w.stage)
 
     def _on_install_finished(self, ok: bool, final_stage: str) -> None:
         self.next_btn.setEnabled(True)

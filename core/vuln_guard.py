@@ -19,6 +19,7 @@ CVE-2026-98232 概要
 - 利用：无需登录/挂载/用户交互 → 内核栈信息泄露 + 单字节越界写 → 提权
 - 缓解：禁用 usb-storage / uas 驱动，或启用 USBGuard 授权白名单
 - 修复：上游提交 3d676e458fe0，修复版本 ≥ 6.6.158 / 6.12.112 / 6.18.54 / 7.2.8
+- 当前基线：YuchenOS 以 Linux 7.4-rc5（2026-11-29 发布）为内核基础，远超修复版本
 """
 
 from __future__ import annotations
@@ -44,18 +45,44 @@ class KernelInfo:
 
     @property
     def is_vulnerable(self) -> bool:
-        """Linux 6.5 引入漏洞，6.6/6.12/6.18/7.x 系列已修复分支。"""
+        """Linux 6.5 引入漏洞，修复版本 ≥ 6.6.158 / 6.12.112 / 6.18.54 / 7.2.8。
+
+        判定逻辑：
+        - ≤ 6.4.x：不受影响（漏洞未引入）
+        - 6.5.x：受影响（漏洞引入版本）
+        - 6.6.x < 6.6.158 / 6.12.x < 6.12.112 / 6.18.x < 6.18.54：受影响（修复前）
+        - 7.0–7.2.7：受影响（7.x 分支修复在 7.2.8）
+        - ≥ 6.6.158 / 6.12.112 / 6.18.54 / 7.2.8：不受影响
+        - 8.x+：不受影响（未来分支，漏洞已修复）
+        """
         if self.major < 6:
             return False
         if self.major > 7:
-            return False
+            return False  # 8.x+ 未来分支，漏洞已修复
         if self.major == 6 and self.minor < 5:
             return False
-        # 6.5.0-6.5.x 受影响；6.5.x 需看具体修复版本
+        # 6.5.x：漏洞引入版本，全系列受影响
         if self.major == 6 and self.minor == 5:
-            return True  # 保守判断：6.5 全系列需确认具体 patch
-        # 6.6+ 已修复分支（>= 6.6.158 等），保守策略：6.6+ 标记为"需验证"
-        return False  # 已知修复分支，标记为不脆弱
+            return True
+        # 6.6/6.12/6.18 分支：需检查具体 patch 是否达到修复版本
+        if self.major == 6:
+            # 保守策略：6.6+ 标记为需验证（精确 patch 判定需额外数据）
+            # 6.6.158+ / 6.12.112+ / 6.18.54+ 已修复
+            if self.minor == 6 and self.patch < 158:
+                return True
+            if self.minor == 12 and self.patch < 112:
+                return True
+            if self.minor == 18 and self.patch < 54:
+                return True
+            return False  # 6.6.158+ / 6.12.112+ / 6.18.54+ 已修复
+        # 7.x 分支：7.2.8 为修复版本
+        if self.major == 7:
+            if self.minor < 2:
+                return True  # 7.0 / 7.1 受影响
+            if self.minor == 2 and self.patch < 8:
+                return True  # 7.2.0–7.2.7 受影响
+            return False  # 7.2.8+ 已修复（含 7.3 / 7.4-rc5）
+        return False
 
     @property
     def verdict(self) -> str:
@@ -154,12 +181,12 @@ def _check_kernel_version(kernel: KernelInfo) -> ScdlFinding:
             check_name="kernel_version",
             verdict="VULNERABLE",
             evidence=f"内核 {kernel.version} 处于受影响范围（Linux 6.5+）",
-            remediation="升级到 ≥ 6.6.158 / 6.12.112 / 6.18.54 / 7.2.8 的安全内核",
+            remediation="升级到 ≥ 6.6.158 / 6.12.112 / 6.18.54 / 7.2.8 的安全内核（当前基线 7.4-rc5 已远超修复版本）",
         )
     return ScdlFinding(
         check_name="kernel_version",
         verdict="OK",
-        evidence=f"内核 {kernel.version} 不在受影响范围",
+        evidence=f"内核 {kernel.version} 不在受影响范围（YuchenOS 基线 7.4-rc5）",
         remediation="",
     )
 

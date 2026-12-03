@@ -67,7 +67,7 @@ scripts/run-full-pipeline.sh        # 一键串联
 
 ### 同步状态
 - HEAD: 75a7d1c5bd0fd81b1873f1083131687356a0fa41
-- 课程数: 30章，kernel=6.12.114
+- 课程数: 30章，kernel=7.4-rc5
 - 本地路径: /tmp/kernel-lab-sync/kernel-lab
 
 ### 阻塞项

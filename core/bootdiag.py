@@ -40,7 +40,7 @@ PASS —— 但内核明确报告了一个缺陷，这跟「引导完成 ≠ 系
 注意（踩过的坑）
 ----------------
 不要把某个平台变体的启动链路硬套到另一个变体上。本模块当前的阶段表是
-**按 amd64 + GRUB2 + SeaBIOS 实测日志**建立的（YuchenOS-7.4.0-rc4）。
+**按 amd64 + GRUB2 + SeaBIOS 实测日志**建立的（YuchenOS-7.4.0-rc4，内核基线已升级至 Linux 7.4-rc5）。
 Jetson/aarch64（L4T）变体的链路是 BootROM→MB1→MB2→UEFI→L4TLauncher，
 必须另建规则表，见 `STAGE_RULES_L4T`。
 """
@@ -79,7 +79,7 @@ class Stage:
     note: str = ""     # 阶段职责说明
 
 
-# amd64 + GRUB2 + SeaBIOS（当前实测基线：YuchenOS-7.4.0-rc4-desktop-amd64）
+# amd64 + GRUB2 + SeaBIOS（当前实测基线：YuchenOS-7.4.0-rc4-desktop-amd64，内核 7.4-rc5）
 STAGE_RULES_X86: tuple = (
     Stage("BIOS", "固件自检",
           (r"SeaBIOS", r"UEFI", r"OVMF", r"American-2\.6", r"Booting from"),
@@ -603,7 +603,7 @@ class BootReport:
 
         这是本模块最关键的一个结论 —— **「引导完成」不等于「系统健康」**。
 
-        实测案例（YuchenOS-7.4.0-rc4）：串口日志里明明出现了
+        实测案例（YuchenOS-7.4.0-rc4，内核基线 7.4-rc5）：串口日志里明明出现了
         `Reached target multi-user.target`，systemd 也确实把 target 走到了，
         但 rootfs 所在介质有 88.3 MiB 的容量缺口，EXT4 I/O error 持续刷屏、
         十几个 systemd unit 启动失败。**只看「到达 multi-user.target」会把这个

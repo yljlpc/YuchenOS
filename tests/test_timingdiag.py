@@ -35,7 +35,7 @@ def diag(lines):
 def main():
     print("\n[1] 健康启动：单次切换到 tsc")
     rep = diag([
-        "[    0.000000] Linux version 6.12.0-yuchen",
+        "[    0.000000] Linux version 7.4-rc5-yuchen",
         "[    0.123456] clocksource: tsc: mask: 0xffffffffffffffff max_cycles: 0x1e45d5a40 max_idle_ns: 440795202120 ns",
         "[    0.234567] Switched to clocksource tsc",
     ])
@@ -116,7 +116,7 @@ def main():
           len(rep.critical_findings) == 0)
 
     print("\n[8] 证据不足 ≠ 健康")
-    rep = diag(["[    0.000000] Linux version 6.12.0-yuchen"])
+    rep = diag(["[    0.000000] Linux version 7.4-rc5-yuchen"])
     check("无证据判定 UNKNOWN", rep.verdict == "UNKNOWN", rep.verdict)
     check("给出补证据建议",
           "dmesg" in timingdiag.format_report(rep))
