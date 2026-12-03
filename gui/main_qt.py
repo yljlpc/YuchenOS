@@ -42,7 +42,7 @@ from PySide6.QtWidgets import (
 )
 
 from core import hardware, mirror_detect, network, peripheral, wizard
-from core import syscheck, multiboot
+from core import syscheck, multiboot, hwcompat
 from gui.components_qt import (
     LingmoButtonRow,
     LingmoCard,
@@ -616,6 +616,36 @@ class YuchenInstallerQt(QMainWindow):
             f" background: transparent;"
         )
         self.body_layout.addWidget(lbl)
+
+        # 硬件兼容性摘要（参照 openKylin v3.0 兼容性列表）
+        compat_reports = []
+        for a in advices:
+            if a.device_type == "pci" and hasattr(a.device, "vendor_id"):
+                r = hwcompat.query(a.device.vendor_id, a.device.device_id)
+                if r.total > 0:
+                    compat_reports.append((a.device.display_name, r))
+            elif a.device_type == "usb" and hasattr(a.device, "vid_pid"):
+                vid, pid = a.device.vid_pid.split(":")
+                r = hwcompat.query(vid, pid, arch="both")
+                if r.total > 0:
+                    compat_reports.append((a.device.display_name, r))
+        if compat_reports:
+            compat_card = LingmoCard("硬件兼容性（参照 openKylin v3.0）")
+            for name, r in compat_reports:
+                status_text = (
+                    "✓ 已验证" if r.verified and not r.has_issues
+                    else f"⚠ 实验性 {r.experimental}" if r.experimental
+                    else "? 未知"
+                )
+                line = QLabel(f"  {name}  →  {status_text}")
+                color = ("success" if r.verified and not r.has_issues
+                         else "warning" if r.experimental else "info")
+                line.setStyleSheet(
+                    f"color: {self._theme.values[color]}; background: transparent;"
+                    f" font-size: 12px;"
+                )
+                compat_card.add_widget(line)
+            self.body_layout.addWidget(compat_card)
 
         # 重新扫描按钮
         rescan_row = QHBoxLayout()
