@@ -120,44 +120,74 @@ sudo parted -s "$USB" set 1 boot on 2>/dev/null || true
 
 # 刷新内核分区表（parted 创建后内核可能没感知到新分区，必须在 mkfs 之前）
 echo "刷新内核分区表..."
+PART_NODE1="${USB}1"
+PART_NODE2="${USB}2"
 for i in 1 2 3; do
     sudo partprobe "$USB" 2>/dev/null
     sudo blockdev --rereadpt "$USB" 2>/dev/null
-    # hdparm -z 是另一种刷新方式
     sudo hdparm -z "$USB" 2>/dev/null || true
     sleep 1
-    if [[ -b "${USB}1" ]] && [[ -b "${USB}2" ]]; then
+    if [[ -b "$PART_NODE1" ]] && [[ -b "$PART_NODE2" ]]; then
         break
     fi
     echo "  重试 $i/3..."
 done
-# 确认分区设备节点存在
-if [[ ! -b "${USB}1" ]] || [[ ! -b "${USB}2" ]]; then
+
+# partprobe 失败时用 kpartx 兜底（通过 device-mapper 创建设备节点）
+if [[ ! -b "$PART_NODE1" ]] || [[ ! -b "$PART_NODE2" ]]; then
+    echo "  partprobe 未生效，尝试 kpartx..."
+    if command -v kpartx >/dev/null 2>&1; then
+        sudo kpartx -a "$USB" 2>/dev/null
+        sleep 1
+        # kpartx 创建的是 /dev/mapper/sdX1 /dev/mapper/sdX2
+        PART_NODE1="/dev/mapper/$(basename ${USB})1"
+        PART_NODE2="/dev/mapper/$(basename ${USB})2"
+        if [[ -b "$PART_NODE1" ]] && [[ -b "$PART_NODE2" ]]; then
+            echo "  ✓ kpartx 创建设备节点成功"
+        else
+            # 尝试 sysfs rescan
+            echo "  kpartx 也未生效，尝试 sysfs rescan..."
+            sudo bash -c "echo 1 > /sys/class/block/$(basename $USB)/device/rescan" 2>/dev/null || true
+            sleep 2
+            PART_NODE1="${USB}1"
+            PART_NODE2="${USB}2"
+        fi
+    else
+        sudo bash -c "echo 1 > /sys/class/block/$(basename $USB)/device/rescan" 2>/dev/null || true
+        sleep 2
+    fi
+fi
+
+# 最终确认
+if [[ ! -b "$PART_NODE1" ]] || [[ ! -b "$PART_NODE2" ]]; then
     echo "  ✗ 分区设备节点未出现: ${USB}1 ${USB}2"
     echo "  手动执行以下命令后重试:"
     echo "    sudo partprobe $USB"
     echo "    sudo blockdev --rereadpt $USB"
-    echo "    sleep 2 && lsblk $USB"
-    echo "  或尝试: sudo sgdisk -p $USB （查看分区表）"
+    echo "    sudo kpartx -a $USB"
+    echo "    lsblk $USB"
+    echo "  或: sudo sgdisk -p $USB （查看分区表）"
     exit 1
 fi
 echo "  ✓ 分区表已刷新，设备节点已就绪"
+echo "  EFI 分区节点: $PART_NODE1"
+echo "  数据分区节点: $PART_NODE2"
 
 # parted 设置 EFI boot flag（等价 sgdisk -t 1:EF00）
 sudo parted -s "$USB" set 1 boot on 2>/dev/null || true
-sudo mkfs.vfat -F 32 -n "YUCHEN EFI" "${USB}1"
+sudo mkfs.vfat -F 32 -n "YUCHEN EFI" "$PART_NODE1"
 echo "  ✓ EFI 分区已格式化"
 
-sudo mkfs.ext4 -L "YUCHEN" "${USB}2"
+sudo mkfs.ext4 -L "YUCHEN" "$PART_NODE2"
 echo "  ✓ 数据分区已格式化"
 
 # 挂载 EFI 分区
 EFI_MNT="/tmp/yuchen_efi"
 sudo mkdir -p "$EFI_MNT"
-if ! sudo mount "${USB}1" "$EFI_MNT" 2>/dev/null; then
+if ! sudo mount "$PART_NODE1" "$EFI_MNT" 2>/dev/null; then
     echo "  ✗ EFI 分区挂载失败"
-    echo "  检查: lsblk $USB* 确认分区存在"
-    echo "  手动: sudo mount ${USB}1 $EFI_MNT"
+    echo "  检查: lsblk $PART_NODE1 确认分区存在"
+    echo "  手动: sudo mount $PART_NODE1 $EFI_MNT"
     exit 1
 fi
 echo "  ✓ EFI 分区已挂载"
@@ -173,7 +203,7 @@ else
     echo "  ⚠ grubx64.efi 未找到，从 ISO 提取..."
     sudo xorriso -osirrox on -indev "$ISO" -extract /boot/grub/efi.img /tmp/yuchen_iso_efi.img 2>/dev/null
     if [[ -f /tmp/yuchen_iso_efi.img ]]; then
-        sudo dd if=/tmp/yuchen_iso_efi.img of="${USB}1" bs=4M conv=fsync 2>/dev/null
+        sudo dd if=/tmp/yuchen_iso_efi.img of="$PART_NODE1" bs=4M conv=fsync 2>/dev/null
         echo "  ✓ efi.img 已写入 EFI 分区"
     fi
 fi
@@ -207,9 +237,9 @@ sudo umount "$EFI_MNT"
 # 挂载数据分区，复制 ISO 内容
 DATA_MNT="/tmp/yuchen_data"
 sudo mkdir -p "$DATA_MNT"
-if ! sudo mount "${USB}2" "$DATA_MNT" 2>/dev/null; then
+if ! sudo mount "$PART_NODE2" "$DATA_MNT" 2>/dev/null; then
     echo "  ✗ 数据分区挂载失败"
-    echo "  检查: lsblk $USB* 确认分区存在"
+    echo "  检查: lsblk $PART_NODE2 确认分区存在"
     sudo umount "$EFI_MNT" 2>/dev/null || true
     exit 1
 fi
