@@ -68,23 +68,23 @@ fi
 # 分区辅助：优先 sgdisk，失败自动回退 parted
 gpt_zap() {
     if $HAS_SGDISK; then
-        sudo sgdisk --zap-all "$USB" 2>/dev/null
+        sudo sgdisk --zap-all "$USB" 2>&1
     fi
-    sudo parted -s "$USB" mklabel gpt 2>/dev/null
+    sudo parted -s "$USB" mklabel gpt 2>&1
 }
 
 gpt_efi_part() {
     if $HAS_SGDISK; then
-        sudo sgdisk -n 1:0:+100M -t 1:EF00 -c 1:"EFI" "$USB" 2>/dev/null
+        sudo sgdisk -n 1:0:+100M -t 1:EF00 -c 1:"EFI" "$USB" 2>&1
     fi
-    sudo parted -s "$USB" mkpart EFI fat32 1MiB 101MiB 2>/dev/null
+    sudo parted -s "$USB" mkpart EFI fat32 1MiB 101MiB 2>&1
 }
 
 gpt_data_part() {
     if $HAS_SGDISK; then
-        sudo sgdisk -n 2:0:0 -t 2:8300 -c 2:"YUCHEN" "$USB" 2>/dev/null
+        sudo sgdisk -n 2:0:0 -t 2:8300 -c 2:"YUCHEN" "$USB" 2>&1
     fi
-    sudo parted -s "$USB" mkpart YUCHEN ext4 101MiB 100% 2>/dev/null
+    sudo parted -s "$USB" mkpart YUCHEN ext4 101MiB 100% 2>&1
 }
 
 # 卸载所有挂载点
@@ -107,12 +107,23 @@ gpt_data_part
 
 # 刷新内核分区表（parted 创建后内核可能没感知到新分区，必须在 mkfs 之前）
 echo "刷新内核分区表..."
-sudo partprobe "$USB" 2>/dev/null || sudo blockdev --rereadpt "$USB" 2>/dev/null || true
-sleep 1
+for i in 1 2 3; do
+    sudo partprobe "$USB" 2>/dev/null
+    sudo blockdev --rereadpt "$USB" 2>/dev/null
+    sleep 1
+    if [[ -b "${USB}1" ]] && [[ -b "${USB}2" ]]; then
+        break
+    fi
+    echo "  重试 $i/3..."
+done
 # 确认分区设备节点存在
 if [[ ! -b "${USB}1" ]] || [[ ! -b "${USB}2" ]]; then
     echo "  ✗ 分区设备节点未出现: ${USB}1 ${USB}2"
-    echo "  尝试: sudo partprobe $USB && sleep 2 && lsblk $USB"
+    echo "  手动执行以下命令后重试:"
+    echo "    sudo partprobe $USB"
+    echo "    sudo blockdev --rereadpt $USB"
+    echo "    sleep 2 && lsblk $USB"
+    echo "  或尝试: sudo sgdisk -p $USB （查看分区表）"
     exit 1
 fi
 echo "  ✓ 分区表已刷新，设备节点已就绪"
