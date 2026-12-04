@@ -139,7 +139,7 @@ def test_check_all():
     report = syscheck.check_all(check_vm=True, check_gpu=True)
     assert report.pass_count > 0, "至少应有 pass 项"
     s = report.summary()
-    assert s["total"] == 6, f"应有 6 项检查，实际 {s['total']}"
+    assert s["total"] == 7, f"应有 7 项检查，实际 {s['total']}"
     print(f"[13] ✓ 全部检查：{s}")
 
 

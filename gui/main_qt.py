@@ -346,7 +346,12 @@ class YuchenInstallerQt(QMainWindow):
     def _page_language(self):
         card = LingmoCard("系统语言")
         self.lang_v = QComboBox()
-        for lang in ["zh_CN.UTF-8", "en_US.UTF-8", "ja_JP.UTF-8"]:
+        for lang in [
+            "zh_CN.UTF-8", "en_US.UTF-8", "ja_JP.UTF-8",
+            "ko_KR.UTF-8", "ar_AR.UTF-8", "th_TH.UTF-8",
+            "ru_RU.UTF-8", "de_DE.UTF-8", "fr_FR.UTF-8",
+            "es_ES.UTF-8", "it_IT.UTF-8", "pt_BR.UTF-8",
+        ]:
             self.lang_v.addItem(lang)
         self.lang_v.setCurrentText(self.w.lang)
         card.add_widget(self.lang_v)
@@ -618,6 +623,11 @@ class YuchenInstallerQt(QMainWindow):
         self.luks_v = QCheckBox("启用 LUKS2 全盘加密（仅加密根分区，需输入密码解锁）")
         self.luks_v.setChecked(self.w.use_luks)
         luks_card.add_widget(self.luks_v)
+
+        # LVM 灵活扩容（参照 deepin v25）
+        lvm_v = QCheckBox("启用 LVM 灵活扩容（根分区可在线扩容，无需重新分区）")
+        lvm_v.setChecked(self.w.use_lvm)
+        luks_card.add_widget(lvm_v)
         self.body_layout.addWidget(luks_card)
 
         # GRUB 自定义（参照 deepin v25 引导器配置）
@@ -661,6 +671,39 @@ class YuchenInstallerQt(QMainWindow):
         )
         pkg_card.add_widget(pkg_note)
         self.body_layout.addWidget(pkg_card)
+
+        # 内核版本选择（参照 deepin v25 内核版本选择）
+        kernel_card = LingmoCard("内核版本")
+        self.kernel_version_v = QComboBox()
+        self.kernel_version_v.addItem("自动（推荐 7.4-rc5）", "auto")
+        self.kernel_version_v.addItem("7.4-rc5（最新 mainline）", "7.4-rc5")
+        self.kernel_version_v.addItem("6.6-stable（长期稳定）", "6.6-stable")
+        kernel_card.add_widget(self.kernel_version_v)
+        kernel_note = QLabel(
+            "新设备（Intel Ultra 等）：建议 7.4-rc5，驱动支持更好\n"
+            "含非上游硬件（兆芯/龙芯/飞腾）：建议 6.6-stable，兼容性更佳"
+        )
+        kernel_note.setStyleSheet(
+            f"color: {self._theme.values['fg_3']}; background: transparent;"
+        )
+        kernel_card.add_widget(kernel_note)
+        self.body_layout.addWidget(kernel_card)
+
+        # A/B 分区回滚（参照 deepin v25 全盘安装 A/B 分区）
+        ab_card = LingmoCard("A/B 分区回滚")
+        self.ab_partition_v = QCheckBox(
+            "启用 A/B 分区（全盘安装时自动分配 A/B 分区，支持系统回退）"
+        )
+        ab_card.add_widget(self.ab_partition_v)
+        ab_note = QLabel(
+            "启用后全盘安装将自动创建 A/B 两个系统分区，"
+            "更新失败时可回退到上一版本。"
+        )
+        ab_note.setStyleSheet(
+            f"color: {self._theme.values['fg_3']}; background: transparent;"
+        )
+        ab_card.add_widget(ab_note)
+        self.body_layout.addWidget(ab_card)
 
     def _page_peripheral(self):
         advices = self.w.scan_peripherals()
@@ -1154,6 +1197,9 @@ class YuchenInstallerQt(QMainWindow):
             f"软件包配置档：{['标准', '最小', '完整'][rep.get('pkg_profile', 0)]}",
             f"自动登录：{'是' if rep.get('auto_login') else '否'}",
             f"引导程序位置：{rep.get('bootloader_location', 'auto')}",
+            f"内核版本：{rep.get('kernel_version', 'auto')}",
+            f"A/B 分区回滚：{'是' if rep.get('use_ab_partition') else '否'}",
+            f"LVM 灵活扩容：{'是' if rep.get('use_lvm') else '否'}",
             f"写盘：{'是' if self.allow_write else '否（dry-run）'}",
         ]
         done_card = LingmoCard("安装汇总")
@@ -1205,6 +1251,18 @@ class YuchenInstallerQt(QMainWindow):
                 f" font-size: 13px;"
             )
             reboot_card.add_widget(reboot_lbl)
+
+            # 「继续使用 Live 环境」选项（参照 LingmoOS 安装完成页）
+            live_btn = QPushButton("继续使用 Live 环境（不重启）")
+            live_btn.setStyleSheet(
+                f"background: transparent; color: {v['fg_2']};"
+                f" border: 1px solid {v['border']};"
+                f" border-radius: 6px; padding: 8px 16px;"
+            )
+            live_btn.clicked.connect(lambda: self.button_row.set_status(
+                "已选择继续使用 Live 环境，重启后可随时再次进入安装器", kind="info",
+            ))
+            reboot_card.add_widget(live_btn)
             self.body_layout.addWidget(reboot_card)
 
     def _disk_summary_card(self):
@@ -1387,12 +1445,18 @@ class YuchenInstallerQt(QMainWindow):
             w.home_pct = self.home_v.value()
         if hasattr(self, "luks_v"):
             w.use_luks = self.luks_v.isChecked()
+        if hasattr(self, "lvm_v"):
+            w.use_lvm = self.lvm_v.isChecked()
         if hasattr(self, "grub_timeout_v"):
             w.grub_timeout = self.grub_timeout_v.value()
         if hasattr(self, "grub_theme_v"):
             w.grub_theme = self.grub_theme_v.currentText()
         if hasattr(self, "pkg_profile_v"):
             w.pkg_profile = self.pkg_profile_v.currentIndex()
+        if hasattr(self, "kernel_version_v"):
+            w.kernel_version = self.kernel_version_v.currentData() or "auto"
+        if hasattr(self, "ab_partition_v"):
+            w.use_ab_partition = self.ab_partition_v.isChecked()
         if hasattr(self, "layout_v"):
             w.disk_layout = self.layout_v.currentText()
 

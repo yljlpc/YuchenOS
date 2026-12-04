@@ -182,6 +182,7 @@ class InstallPlan:
     first_user: str = ""
     user_password: str = ""         # 用户密码（参照 deepin v25 密码强度检查）
     root_fs: str = "ext4"     # ext4 | btrfs
+    use_lvm: bool = False    # LVM 灵活扩容（参照 deepin v25）
     dry_run: bool = True
     actions: list = field(default_factory=list)
     log: list = field(default_factory=list)
@@ -206,10 +207,11 @@ class InstallPlan:
 
 
 def _mkfs_cmds(plan: InstallPlan) -> list[str]:
-    """生成格式化命令序列（含可选 LUKS 加密层）。
+    """生成格式化命令序列（含可选 LUKS 加密层 + LVM）。
 
     若 plan.encrypted=True，先执行 luksFormat/open，后续 mkfs 均作用于
     /dev/mapper/encrypted_root；否则直接在 target_root 上操作。
+    若 plan.use_lvm=True，在加密层之上构建 LVM 物理卷+卷组+逻辑卷。
     """
     cmds = []
 
@@ -228,6 +230,12 @@ def _mkfs_cmds(plan: InstallPlan) -> list[str]:
         cmds.append(f"mkfs.vfat -F 32 {plan.target_efi}")
     # 根据 root_fs 选择格式化命令（若加密则用 mapper device）
     root_dev = getattr(plan, '_mapper_device', plan.target_root)
+    if plan.use_lvm:
+        # LVM 灵活扩容（参照 deepin v25）
+        cmds.append(f"pvcreate -f {root_dev}")
+        cmds.append(f"vgcreate yuchenos_vg {root_dev}")
+        cmds.append("lvcreate -l 100%FREE -n root yuchenos_vg")
+        root_dev = "/dev/yuchenos_vg/root"
     if plan.root_fs == "btrfs":
         cmds.append(f"mkfs.btrfs -f {root_dev}")
     else:  # ext4 (default)
@@ -314,6 +322,14 @@ def _config_cmds(plan: InstallPlan) -> list[str]:
         # 重建 initramfs 以纳入 crypttab
         cmds.append(f"chroot {mnt} update-initramfs -u")
 
+    # 安装后清理 Live 环境残留（参照 LingmoOS 安装后清理）
+    cmds.append("# 清理 Live 环境残留配置（参照 LingmoOS）")
+    cmds.append(f"rm -f {mnt}/etc/debian_chroot")
+    cmds.append(f"rm -f {mnt}/etc/calamares/*")
+    # 清除本地 file:/cdrom: 软件源（保留远程仓库）
+    cmds.append(f"sed -i '/^deb cdrom:/d' {mnt}/etc/apt/sources.list 2>/dev/null || true")
+    cmds.append(f"sed -i '/^Types: deb$/{{N}}/^deb cdrom:/d' {mnt}/etc/apt/sources.list.d/*.sources 2>/dev/null || true")
+
     return cmds
 
 
@@ -323,7 +339,8 @@ def build_plan(target_root: str, target_efi: str = "",
                user_password: str = "",
                dry_run: bool = True, root_fs: str = "ext4",
                target_rootfs_dir: str = "",
-               encrypted: bool = False) -> InstallPlan:
+               encrypted: bool = False,
+               use_lvm: bool = False) -> InstallPlan:
     """Build InstallPlan from target paths and source rootfs.
 
 Runs ABI preflight (libcabi) and Wayland/musl readiness check before writing commands.
@@ -333,7 +350,7 @@ dry_run=True returns command list without executing; allow_write=False prevents 
         target_root=target_root, target_efi=target_efi, target_swap=target_swap,
         source_rootfs=source_rootfs, boot_mode=boot_mode,
         first_user=first_user, user_password=user_password, root_fs=root_fs, dry_run=dry_run,
-        encrypted=encrypted,
+        encrypted=encrypted, use_lvm=use_lvm,
     )
     # 写盘前的双预检 —— 这是拦住「装完才炸」的唯一时机
     if source_rootfs:

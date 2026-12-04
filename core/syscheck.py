@@ -116,7 +116,7 @@ def _check_memory(min_gb: float = 2.0) -> SysCheckResult:
     )
 
 
-def _check_arch(supported: tuple = ("x86_64", "aarch64")) -> SysCheckResult:
+def _check_arch(supported: tuple = ("x86_64", "aarch64", "loongarch64", "riscv64")) -> SysCheckResult:
     """检查 CPU 架构是否在支持列表内。"""
     arch = platform.machine() or "unknown"
     if arch in supported:
@@ -221,14 +221,53 @@ def _check_nvidia() -> SysCheckResult:
     )
 
 
+def _check_secure_boot() -> SysCheckResult:
+    """检测 Secure Boot 状态（参照 deepin v25 安装前提示）。
+
+    deepin v25 安装指南建议关闭 Secure Boot，否则可能出现：
+    - 无法从 U 盘启动
+    - 核外驱动加载失败
+    - 系统休眠异常
+    """
+    efi_dir = "/sys/firmware/efi"
+    if not os.path.isdir(efi_dir):
+        return SysCheckResult(
+            name="Secure Boot", category="security", level="info",
+            value="非 UEFI 环境（Legacy BIOS）",
+            detail="无 Secure Boot 概念，无需检测",
+        )
+    # 读 efi 变量判断 Secure Boot 状态
+    try:
+        sb_path = os.path.join(efi_dir, "efivars", "SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c")
+        if os.path.isfile(sb_path):
+            with open(sb_path, "rb") as f:
+                data = f.read()
+                # SecureBoot 变量：前 4 字节属性，后 1 字节值（01=启用，00=禁用）
+                if len(data) >= 5 and data[4] == 1:
+                    return SysCheckResult(
+                        name="Secure Boot", category="security", level="warn",
+                        value="Secure Boot 已启用",
+                        detail="efivars SecureBoot 变量值为 01",
+                        suggestion="建议在 BIOS 中关闭 Secure Boot，否则可能无法从 U 盘启动或核外驱动加载失败",
+                    )
+    except OSError:
+        pass
+    return SysCheckResult(
+        name="Secure Boot", category="security", level="pass",
+        value="Secure Boot 未启用或无法检测",
+        detail="正常安装流程不受影响",
+    )
+
+
 # ---------------------------------------------------------------------------
 # 主入口
 # ---------------------------------------------------------------------------
 
-def check_all(min_memory_gb: float = 2.0,
-              min_disk_gb: float = 8.0,
+def check_all(min_memory_gb: float = 8.0,
+              min_disk_gb: float = 64.0,
               check_vm: bool = True,
-              check_gpu: bool = True) -> SysCheckReport:
+              check_gpu: bool = True,
+              check_secure_boot: bool = True) -> SysCheckReport:
     """运行全部系统要求预检，返回报告。"""
     report = SysCheckReport()
     report.results.append(_check_memory(min_memory_gb))
@@ -239,6 +278,8 @@ def check_all(min_memory_gb: float = 2.0,
         report.results.append(_check_vm())
     if check_gpu:
         report.results.append(_check_nvidia())
+    if check_secure_boot:
+        report.results.append(_check_secure_boot())
     return report
 
 

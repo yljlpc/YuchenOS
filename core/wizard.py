@@ -49,9 +49,12 @@ class Wizard:
     swap_size: str = "auto"        # 0 | auto | <N>G
     home_pct: int = 70            # hbsplit 模式下根分区百分比
     use_luks: bool = False         # 启用 LUKS2 全盘加密
+    use_lvm: bool = False          # LVM 灵活扩容（参照 deepin v25）
     grub_timeout: int = 5          # GRUB 菜单超时（秒）
     grub_theme: str = "auto"       # GRUB 主题：auto | YuchenOS | deepin | simple
     pkg_profile: int = 0           # 软件包配置档：0=标准 1=最小 2=完整
+    kernel_version: str = "auto"   # 内核版本：auto | 7.4-rc5 | 6.6-stable（参照 deepin v25）
+    use_ab_partition: bool = False  # A/B 分区回滚（参照 deepin v25 全盘安装）
     # 运行时
     disks: list = field(default_factory=list)
     plan: partitioning.PartitionPlan | None = None
@@ -152,6 +155,8 @@ class Wizard:
         self.install_log.append(f"网络接口：{self.net_iface}")
         self.install_log.append(f"自动登录：{'是' if self.auto_login else '否'}")
         self.install_log.append(f"引导程序位置：{self.bootloader_location}")
+        self.install_log.append(f"内核版本：{self.kernel_version}")
+        self.install_log.append(f"A/B 分区回滚：{'是' if self.use_ab_partition else '否'}")
         self.install_log.append(f"用户：{self.first_user}  密码：{'已设置' if self.user_password else '未设置'}")
         # 安装前重扫外设：覆盖安装期间才接入的设备（如中途插上的水冷）
         self.scan_peripherals(force=True)
@@ -164,6 +169,7 @@ class Wizard:
                 efi=self.use_efi, root_fs=self.root_fs,
                 swap_size=self.swap_size, home_pct=self.home_pct,
                 encrypted=self.use_luks,
+                use_ab_partition=self.use_ab_partition,
             )
         except (PermissionError, ValueError) as e:
             self.errors.append(str(e))
@@ -192,6 +198,7 @@ class Wizard:
             first_user=self.first_user, user_password=self.user_password,
             dry_run=not self.allow_write,
             root_fs=self.root_fs, encrypted=self.use_luks,
+            use_lvm=self.use_lvm,
         )
         install.execute(self.ip, allow_write=self.allow_write)
         self.install_log.extend(self.ip.log)
@@ -224,9 +231,12 @@ class Wizard:
             "root_fs": self.root_fs,
             "swap_size": self.swap_size,
             "use_luks": self.use_luks,
+            "use_lvm": self.use_lvm,
             "grub_timeout": self.grub_timeout,
             "grub_theme": self.grub_theme,
             "pkg_profile": self.pkg_profile,
+            "kernel_version": self.kernel_version,
+            "use_ab_partition": self.use_ab_partition,
             "errors": self.errors,
             "partition_log": self.plan.log if self.plan else [],
             "install_report": rep,

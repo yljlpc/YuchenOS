@@ -41,6 +41,7 @@ class PartitionPlan:
     swap_size: str = ""         # "0" | "auto" | "2G" | "4G" | "8G" | "<N>G"
     home_pct: int = 70          # hbsplit 模式下根分区百分比（剩给 home）
     encrypted: bool = False      # 启用 LUKS2 全盘加密（仅加密根分区）
+    use_ab_partition: bool = False  # A/B 分区回滚（参照 deepin v25）
     # 执行相关
     dry_run: bool = True
     log: list = field(default_factory=list)
@@ -79,7 +80,8 @@ def make_plan(disk_name: str, disks: list[hardware.Disk],
               layout: str = "wipe", dry_run: bool = True,
               efi: bool = True, root_fs: str = "ext4",
               swap_size: str = "", home_pct: int = 70,
-              encrypted: bool = False) -> PartitionPlan:
+              encrypted: bool = False,
+              use_ab_partition: bool = False) -> PartitionPlan:
     """为目标盘生成分区计划（不执行）。
 
     参数：
@@ -101,13 +103,18 @@ def make_plan(disk_name: str, disks: list[hardware.Disk],
     plan = PartitionPlan(
         disk=disk_name, layout=layout, efi=efi,
         root_fs=root_fs, swap_size=swap_size,
-        home_pct=home_pct, encrypted=encrypted, dry_run=dry_run,
+        home_pct=home_pct, encrypted=encrypted,
+        use_ab_partition=use_ab_partition, dry_run=dry_run,
     )
 
-    if layout == "wipe":
+    if layout == "wipe" and use_ab_partition:
+        _build_ab_partition(plan, disk_name, d.size_bytes)
+    elif layout == "wipe":
         _build_wipe(plan, disk_name, d.size_bytes)
     elif layout == "hbsplit":
         _build_hbsplit(plan, disk_name, d.size_bytes)
+    elif layout == "alongside":
+        _build_alongside(plan, disk_name, d)
     else:  # custom
         for par in d.partitions:
             plan.mount_table.setdefault(par.name, "")
@@ -241,6 +248,106 @@ def _build_hbsplit(plan: PartitionPlan, disk_name: str, disk_bytes: int = 0) -> 
         "start": f"-{swap_gb}G", "end": "100%", "mount": "[SWAP]",
     })
     plan.mount_table[f"{disk_name}{next_idx + 2}"] = "[SWAP]"
+
+
+def _build_alongside(plan: PartitionPlan, disk_name: str,
+                     d: "hardware.Disk") -> None:
+    """alongside 布局：双系统共存（不抹除现有分区）。
+
+    参照 openKylin v3.0 / deepin v25 alongside 模式：
+    - 不执行 wipe（保留现有分区表）
+    - 在空闲空间创建 EFI + root (+ 可选 swap)
+    - EFI 分区复用现有 EFI System Partition（若有 vfat 分区）
+    - root 占空闲空间的大部分
+    """
+    # 不 wipe：保留现有分区表
+    # 找现有 EFI 分区（vfat/fat32），复用而非新建
+    existing_efi = None
+    for p in d.partitions:
+        if p.fs_type in ("vfat", "fat32") and p.mount_point == "/boot/efi":
+            existing_efi = p
+            break
+
+    if existing_efi:
+        # 复用现有 EFI 分区，不新建
+        plan.mount_table[f"{disk_name}{existing_efi.number}"] = "/boot/efi"
+        next_idx = max(
+            (p.number for p in d.partitions), default=0
+        ) + 1
+    else:
+        # 无现有 EFI，在空闲空间创建
+        next_idx = _add_efi_action(plan, disk_name)
+
+    # root 分区占空闲空间
+    root_fs_type = "" if plan.encrypted else plan.root_fs
+    swap_end = _parse_swap(plan.swap_size, d.size_bytes)
+
+    if swap_end:
+        swap_gb = int(swap_end[:-1])
+        plan.actions.append({
+            "op": "mkpart", "label": "root", "fs": root_fs_type,
+            "start": "100% - 50G",  # 留 50G 给 root，至少给 swap 留 swap_gb
+            "end": f"-{swap_gb}G", "mount": "/",
+        })
+        plan.mount_table[f"{disk_name}{next_idx}"] = "/"
+        plan.actions.append({
+            "op": "mkpart", "label": "swap", "fs": "linux-swap",
+            "start": f"-{swap_gb}G", "end": "100%", "mount": "[SWAP]",
+        })
+        plan.mount_table[f"{disk_name}{next_idx + 1}"] = "[SWAP]"
+    else:
+        plan.actions.append({
+            "op": "mkpart", "label": "root", "fs": root_fs_type,
+            "start": "100% - 50G", "end": "100%", "mount": "/",
+        })
+        plan.mount_table[f"{disk_name}{next_idx}"] = "/"
+
+
+def _build_ab_partition(plan: PartitionPlan, disk_name: str,
+                         disk_bytes: int = 0) -> None:
+    """A/B 分区回滚布局（参照 deepin v25 全盘安装 A/B 分区）。
+
+    deepin v25 全盘安装自动分配 A/B 分区：
+    - EFI + A 分区（当前系统）+ B 分区（回退系统）+ [swap]
+    - 更新时写入非活跃分区，成功后切换活跃分区
+    - 失败时 GRUB 菜单回退到上一版本
+    """
+    plan.actions.append({"op": "wipe", "disk": disk_name})
+    next_idx = _add_efi_action(plan, disk_name)
+
+    root_fs_type = "" if plan.encrypted else plan.root_fs
+    swap_end = _parse_swap(plan.swap_size, disk_bytes)
+
+    if swap_end:
+        swap_gb = int(swap_end[:-1])
+        # EFI | A(50%) | B(50%-swap) | swap
+        plan.actions.append({
+            "op": "mkpart", "label": "system_a", "fs": root_fs_type,
+            "start": f"{plan.efi_size_mb + 1}M", "end": "50%", "mount": "/",
+        })
+        plan.mount_table[f"{disk_name}{next_idx}"] = "/"
+        plan.actions.append({
+            "op": "mkpart", "label": "system_b", "fs": root_fs_type,
+            "start": "50%", "end": f"-{swap_gb}G", "mount": "/.system_b",
+        })
+        plan.mount_table[f"{disk_name}{next_idx + 1}"] = "/.system_b"
+        plan.actions.append({
+            "op": "mkpart", "label": "swap", "fs": "linux-swap",
+            "start": f"-{swap_gb}G", "end": "100%", "mount": "[SWAP]",
+        })
+        plan.mount_table[f"{disk_name}{next_idx + 2}"] = "[SWAP]"
+    else:
+        # EFI | A(50%) | B(50%)
+        plan.actions.append({
+            "op": "mkpart", "label": "system_a", "fs": root_fs_type,
+            "start": f"{plan.efi_size_mb + 1}M", "end": "50%", "mount": "/",
+        })
+        plan.mount_table[f"{disk_name}{next_idx}"] = "/"
+        plan.actions.append({
+            "op": "mkpart", "label": "system_b", "fs": root_fs_type,
+            "start": "50%", "end": "100%", "mount": "/.system_b",
+        })
+        plan.mount_table[f"{disk_name}{next_idx + 1}"] = "/.system_b"
 
 
 def to_parted_commands(plan: PartitionPlan) -> list[str]:
