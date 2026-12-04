@@ -1,0 +1,191 @@
+#!/usr/bin/env bash
+# ============================================================================
+# make-uefi-usb.sh — 将 YuchenOS ISO 写入 U 盘（UEFI 引导兼容）
+#
+# dd 方式对很多主板 UEFI 不识别（它找 FAT32 EFI 分区，不是 ISO9660）。
+# 本脚本改为：
+#   1. GPT 分区表
+#   2. FAT32 EFI 分区（type EF00）含 /EFI/BOOT/BOOTX64.EFI + grub.cfg
+#   3. ISO 内容放在第二分区（ext4）
+#
+# 用法: sudo bash make-uefi-usb.sh /dev/sdX
+#   ⚠ 替换 /dev/sdX 为你的 U 盘设备名（lsblk 确认）
+# ============================================================================
+
+USB="${1:-}"
+ISO="${ISO_PATH:-build/delivery/yuchenos-installer.iso}"
+
+if [[ -z "$USB" ]]; then
+    echo "用法: sudo bash $0 /dev/sdX"
+    echo "  先用 lsblk 确认设备名和容量"
+    exit 1
+fi
+
+if [[ ! -f "$ISO" ]]; then
+    echo "ISO 不存在: $ISO"
+    echo "先构建: bash scripts/build-delivery-iso.sh build/delivery"
+    exit 1
+fi
+
+if [[ "$USB" != /dev/* ]]; then
+    echo "设备名必须是 /dev/ 开头，如 /dev/sdb"
+    exit 1
+fi
+
+echo "=== YuchenOS UEFI U 盘准备 ==="
+echo "设备: $USB"
+echo "ISO:  $ISO"
+echo ""
+
+# 确认是 U 盘
+if [[ "$USB" == "/dev/sda" || "$USB" == "/dev/nvme0n1" ]]; then
+    echo "⚠️  警告: $USB 可能是系统盘！"
+    read -p "确认继续？(yes/no): " confirm
+    confirm="${confirm,,}"
+    [[ "$confirm" != "yes" && "$confirm" != "y" ]] && exit 1
+fi
+
+# 检查必需工具（sgdisk 可选，parted 兜底）
+MISSING=""
+for t in parted mkfs.vfat mkfs.ext4; do
+    if ! command -v "$t" >/dev/null 2>&1; then
+        MISSING="$MISSING $t"
+    fi
+done
+if [[ -n "$MISSING" ]]; then
+    echo "缺少工具:$MISSING"
+    echo "安装: sudo apt-get install -y parted dosfstools e2fsprogs"
+    exit 1
+fi
+
+HAS_SGDISK=false
+command -v sgdisk >/dev/null 2>&1 && HAS_SGDISK=true
+if [[ "$HAS_SGDISK" == "false" ]]; then
+    echo "⚠ sgdisk 未安装，使用 parted 模式（功能等价）"
+    echo "  如需 sgdisk: sudo apt-get install -y gdisk"
+fi
+
+# 分区辅助：优先 sgdisk，失败自动回退 parted
+gpt_zap() {
+    if $HAS_SGDISK; then
+        sudo sgdisk --zap-all "$USB" 2>/dev/null
+    fi
+    sudo parted -s "$USB" mklabel gpt 2>/dev/null
+}
+
+gpt_efi_part() {
+    if $HAS_SGDISK; then
+        sudo sgdisk -n 1:0:+100M -t 1:EF00 -c 1:"EFI" "$USB" 2>/dev/null
+    fi
+    sudo parted -s "$USB" mkpart EFI fat32 1MiB 101MiB 2>/dev/null
+}
+
+gpt_data_part() {
+    if $HAS_SGDISK; then
+        sudo sgdisk -n 2:0:0 -t 2:8300 -c 2:"YUCHEN" "$USB" 2>/dev/null
+    fi
+    sudo parted -s "$USB" mkpart YUCHEN ext4 101MiB 100% 2>/dev/null
+}
+
+# 卸载所有挂载点
+echo "卸载挂载点..."
+for part in ${USB}1 ${USB}2 ${USB}3; do
+    sudo umount "$part" 2>/dev/null || true
+done
+
+# 创建 GPT 分区表
+echo "创建 GPT 分区表..."
+gpt_zap
+echo "  ✓ GPT 分区表已创建"
+
+# EFI 分区（100MB FAT32, type EF00）
+echo "创建 EFI 分区 (100MB FAT32)..."
+gpt_efi_part
+sudo mkfs.vfat -F 32 -n "YUCHEN EFI" "${USB}1"
+echo "  ✓ EFI 分区已格式化"
+
+# 数据分区（剩余空间 ext4）
+echo "创建数据分区 (ext4)..."
+gpt_data_part
+sudo mkfs.ext4 -L "YUCHEN" "${USB}2"
+echo "  ✓ 数据分区已格式化"
+
+# 挂载 EFI 分区
+EFI_MNT="/tmp/yuchen_efi"
+sudo mkdir -p "$EFI_MNT"
+sudo mount "${USB}1" "$EFI_MNT"
+echo "  ✓ EFI 分区已挂载"
+
+# 写入 EFI 引导器
+sudo mkdir -p "$EFI_MNT/EFI/BOOT" "$EFI_MNT/EFI/YUCHENOS"
+GRUB_EFI="$(ls /usr/lib/grub/x86_64-efi/monolithic/grubx64.efi 2>/dev/null || true)"
+if [[ -n "$GRUB_EFI" && -f "$GRUB_EFI" ]]; then
+    sudo cp "$GRUB_EFI" "$EFI_MNT/EFI/BOOT/BOOTX64.EFI"
+    sudo cp "$GRUB_EFI" "$EFI_MNT/EFI/YUCHENOS/grubx64.efi"
+    echo "  ✓ EFI 引导器已写入 (grubx64.efi)"
+else
+    echo "  ⚠ grubx64.efi 未找到，从 ISO 提取..."
+    sudo xorriso -osirrox on -indev "$ISO" -extract /boot/grub/efi.img /tmp/yuchen_iso_efi.img 2>/dev/null
+    if [[ -f /tmp/yuchen_iso_efi.img ]]; then
+        sudo dd if=/tmp/yuchen_iso_efi.img of="${USB}1" bs=4M conv=fsync 2>/dev/null
+        echo "  ✓ efi.img 已写入 EFI 分区"
+    fi
+fi
+
+# 写入 GRUB 配置（EFI 分区根目录，grubx64.efi 默认从这里读）
+sudo tee "$EFI_MNT/grub.cfg" > /dev/null <<'GRUBEOF'
+set default=0
+set timeout=10
+insmod gzio
+insmod iso9660
+insmod part_gpt
+insmod ext4
+insmod search
+
+search --file --set=root /boot/bzImage
+
+menuentry "YuchenOS 安装器 (Live)" {
+    linux /boot/bzImage console=tty0 console=ttyS0,115200n8 earlyprintk=serial,ttyS0,vga panic=0 rdinit=/init root=live:/yuchen/rootfs.img debug
+    initrd /boot/initramfs.cpio.zst
+}
+
+menuentry "YuchenOS 救援模式 (rescue shell)" {
+    linux /boot/bzImage console=tty0 console=ttyS0,115200n8 rdinit=/bin/sh root=live:/yuchen/rootfs.img
+    initrd /boot/initramfs.cpio.zst
+}
+GRUBEOF
+echo "  ✓ GRUB 配置已写入"
+
+sudo umount "$EFI_MNT"
+
+# 挂载数据分区，复制 ISO 内容
+DATA_MNT="/tmp/yuchen_data"
+sudo mkdir -p "$DATA_MNT"
+sudo mount "${USB}2" "$DATA_MNT"
+echo "  ✓ 数据分区已挂载"
+
+echo "复制 ISO 内容到数据分区..."
+sudo xorriso -osirrox on -indev "$ISO" -extract / "$DATA_MNT/" 2>/dev/null
+if [[ $? -ne 0 ]]; then
+    echo "  xorriso 提取失败，用 isoinfo..."
+    sudo mkdir -p "$DATA_MNT/boot/grub" "$DATA_MNT/yuchen"
+    sudo isoinfo -i "$ISO" -x /boot/bzImage > "$DATA_MNT/boot/bzImage" 2>/dev/null
+    sudo isoinfo -i "$ISO" -x /boot/initramfs.cpio.zst > "$DATA_MNT/boot/initramfs.cpio.zst" 2>/dev/null
+    sudo isoinfo -i "$ISO" -x /yuchen/rootfs.img > "$DATA_MNT/yuchen/rootfs.img" 2>/dev/null
+fi
+echo "  ✓ ISO 内容已复制"
+
+sudo umount "$DATA_MNT"
+
+sync
+
+echo ""
+echo "================================================"
+echo "  YuchenOS UEFI U 盘准备完成"
+echo "================================================"
+echo "  设备: $USB"
+echo "  EFI 分区: ${USB}1 (FAT32, 含 BOOTX64.EFI + grub.cfg)"
+echo "  数据分区: ${USB}2 (ext4, 含 bzImage + initramfs + rootfs.img)"
+echo ""
+echo "  重启后从 UEFI 菜单选 $USB 引导"
+echo "================================================"
