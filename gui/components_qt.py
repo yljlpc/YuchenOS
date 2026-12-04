@@ -53,7 +53,7 @@ class LingmoWindow(QWidget):
     对应 LingmoUI::LingmoWindow，支持：
     - 自定义圆角边框
     - 窗口拖拽（通过标题栏或整窗）
-    - Wayland/X11 双模兼容
+    - Wayland 原生窗口
     """
 
     def __init__(self, parent=None):

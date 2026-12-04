@@ -1375,6 +1375,8 @@ class YuchenInstallerQt(QMainWindow):
             w.hostname = self.hostname_v.text().strip() or "yuchenos"
         if hasattr(self, "efi_v"):
             w.use_efi = self.efi_v.isChecked()
+            # UEFI 复选框是 boot_mode 的用户覆盖入口（_refresh 自动判定会被它压过）
+            w.boot_mode = "uefi" if w.use_efi else "bios"
         if hasattr(self, "bl_location_v"):
             w.bootloader_location = self.bl_location_v.currentData() or "auto"
         if hasattr(self, "fs_v"):
@@ -1507,8 +1509,8 @@ class YuchenInstallerQt(QMainWindow):
 
 def main(argv=None):
     app = QApplication.instance() or QApplication(argv or sys.argv)
-    # 设置 Wayland/X11 兼容
-    os.environ.setdefault("QT_QPA_PLATFORM", "wayland;xcb")
+    # Wayland 原生（已移除 X11/xcb 后端支持）
+    os.environ.setdefault("QT_QPA_PLATFORM", "wayland")
     win = YuchenInstallerQt(allow_write=False)
     win.show()
     return app.exec()

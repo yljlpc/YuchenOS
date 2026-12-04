@@ -116,7 +116,7 @@ COMPONENTS: tuple = (
         ("lib/x86_64-linux-gnu/libinput.so.10",
          "lib64/libinput.so.10",
          "usr/lib/x86_64-linux-gnu/libinput.so.10"),
-        False, "没有它 compositor 起不来（Wayland 没有 X11 那样的服务端输入）"),
+        False, "没有它 compositor 起不来（Wayland compositor 需要服务端输入支持）"),
     Component(
         "libatomic", "C11 原子操作库",
         ("lib/x86_64-linux-gnu/libatomic.so.1",

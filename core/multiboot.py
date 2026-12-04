@@ -86,14 +86,6 @@ class MultiBootReport:
 # 检测函数
 # ---------------------------------------------------------------------------
 
-def _read_file(path: str) -> str:
-    """安全读取文件内容。"""
-    try:
-        with open(path, "r", encoding="utf-8", errors="replace") as f:
-            return f.read().strip()
-    except OSError:
-        return ""
-
 
 def _parse_gpt_partitions(device: str) -> list:
     """解析 GPT 分区表（纯标准库实现）。

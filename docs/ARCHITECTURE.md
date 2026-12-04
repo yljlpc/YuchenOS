@@ -63,7 +63,7 @@ wipe/hbsplit/custom 布局、复制安装（mkfs+rsync+grub-install+chroot）。
 | `core/hardware.py` | 磁盘探测 + VFS 三层护栏（系统盘/Ventoy/活动挂载/fd持有） | `--disk <name>` |
 | `core/partitioning.py` | 分区计划生成（parted GPT + wipe/hbsplit/custom） | 内嵌于 wizard |
 | `core/install.py` | 复制安装 + LSM preflight 安全降级检查 | 内嵌于 wizard |
-| `gui/main.py` | Tkinter GUI（渲染 10 阶段页面） | `python3 gui/main.py` |
+| `gui/main_qt.py` | PySide6 GUI（Wayland 原生，渲染 10 阶段页面） | `python3 gui/main_qt.py` |
 | `real_install.py` | 真写执行器（预检 + 双确认 + 默认 dry-run） | `--allow-write` |
 
 **关键设计决策**：

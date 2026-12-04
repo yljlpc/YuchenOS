@@ -3,15 +3,17 @@
 gui — YuchenOS 图形安装器包入口
 ================================
 
-两个前端共享本包：
-- gui/main.py      Tkinter 前端（零重依赖，fallback）
-- gui/main_qt.py   PySide6/Qt6 前端（默认）
+PySide6/Qt6 前端（Wayland 原生）：
+- gui/main_qt.py   主界面
+- gui/components_qt.py  组件库
+- gui/theme_qt.py  主题引擎
+- gui/icon_engine.py  图标引擎
 
 主题 API（gui.theme_qt）按需惰性导出：导入 gui 包本身不强制
-加载 PySide6，保证 Tkinter 前端在无 Qt 环境下仍可用。
+加载 PySide6。
 """
 
-__version__ = "1.4.0"
+__version__ = "1.5.0"
 
 __all__ = ["QtTheme", "get_theme", "reset_theme"]
 

@@ -46,6 +46,7 @@ import os
 from dataclasses import dataclass, field
 
 from . import peripheral_db
+from .sysfsutil import read_sysfs as _read  # 公共 sysfs 读取（审计收敛）
 
 # USB 设备 sysfs 根目录
 SYSFS_USB = "/sys/bus/usb/devices"
@@ -326,14 +327,6 @@ class PeripheralAdvice:
 # ---------------------------------------------------------------------------
 # 探测
 # ---------------------------------------------------------------------------
-def _read(path: str) -> str:
-    """读一个 sysfs 小文件，失败返回空串（权限/不存在都属正常）。"""
-    try:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            return f.read().strip()
-    except OSError:
-        return ""
-
 
 def _parse_hex(text: str) -> str:
     """sysfs 里的 idVendor/idProduct 是 4 位小写十六进制。"""

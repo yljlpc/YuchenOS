@@ -20,6 +20,8 @@ import os
 import platform
 from dataclasses import dataclass, field
 
+from .sysfsutil import read_sysfs as _read_file  # 公共 sysfs 读取（审计收敛）
+
 
 @dataclass
 class SysCheckResult:
@@ -217,15 +219,6 @@ def _check_nvidia() -> SysCheckResult:
         value="未检测到 NVIDIA GPU 或无 PCI 设备",
         detail="无需额外 GPU 驱动配置",
     )
-
-
-def _read_file(path: str) -> str:
-    """安全读取文件内容。"""
-    try:
-        with open(path, "r", encoding="utf-8", errors="replace") as f:
-            return f.read().strip()
-    except OSError:
-        return ""
 
 
 # ---------------------------------------------------------------------------

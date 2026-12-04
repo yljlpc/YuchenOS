@@ -88,10 +88,12 @@ class Wizard:
         """重新探测磁盘并刷新会话内的 disks 状态（供 GUI 进入磁盘页时调用）。"""
         self.disks = hardware.detect()
         self._disks_loaded = True
-        # 依硬件判定 boot_mode（存在可写 EFI 盘则 UEFI，否则 BIOS）
-        if not any(d.usable() and any(
-            p.fs_type in ("vfat", "fat32") for p in d.partitions) for d in self.disks):
-            pass
+        # 依硬件判定 boot_mode（存在可写 EFI 盘则 UEFI，否则 BIOS）。
+        # 用户手动切换 UEFI 复选框时由 _collect_form 覆盖此自动判定。
+        self.boot_mode = "uefi" if any(
+            d.usable() and any(p.fs_type in ("vfat", "fat32")
+                               for p in d.partitions)
+            for d in self.disks) else "bios"
 
     def usable_disks(self) -> list[hardware.Disk]:
         """返回未被护栏拦截（可用作安装目标）的磁盘列表。"""

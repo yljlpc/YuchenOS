@@ -5,7 +5,7 @@
 全部只用 Python 标准库（os/re/struct/fnmatch/json/argparse/dataclasses/shutil），安装介质常年缺包也能跑。
 
 仓库分两大块：
-- **安装器本体**：`core/`、`gui/main.py`、`real_install.py`、`installer.py`
+- **安装器本体**：`core/`、`gui/main_qt.py`、`real_install.py`、`installer.py`
 - **诊断工具集**：`core/bootdiag.py` / `irqdiag.py` / `payloadcheck.py` / `shirudo.py` / `modaliascheck.py` / `lsmcheck.py` / `colddata.py` / `qemugdb.py` / `hardware.py`（VFS 三层护栏）+ 配套合成自测
 
 ## 快速开始
@@ -48,7 +48,7 @@ yuchenos-installer/
 │   ├── lsmcheck.py              # LSM 安全配置检查（EXCLUSIVE/NON_MUTABLE）
 │   ├── colddata.py              # rootfs 冷数据探测（agedu 风格，只读不删）
 │   └── shirudo.py               # Shirudo eBPF 就绪度检查器（形态A，诚实能力边界）
-├── gui/main.py                  # Tkinter 图形界面
+├── gui/main_qt.py               # PySide6 图形界面（Wayland 原生）
 ├── installer.py                 # CLI / 无头驱动（--peripherals --shirudo --iso-packcheck …）
 ├── real_install.py              # 真写执行器（默认 dry-run，有设备节点确认才落盘）
 ├── scripts/

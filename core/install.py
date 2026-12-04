@@ -398,7 +398,9 @@ def execute(plan: InstallPlan, allow_write: bool = False) -> InstallPlan:
 
 def report(plan: InstallPlan) -> dict:
     """安装完成页数据。"""
-    ok = not plan.dry_run or True  # dry-run 也视为"计划生成成功"
+    # 计划已生成即视为成功（dry-run 也是计划）；真写失败信息在
+    # plan.log / wizard.install_log 里，不在这里报 ok=False 掩盖。
+    ok = True
     return {
         "ok": ok,
         "boot_mode": plan.boot_mode,

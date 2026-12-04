@@ -14,7 +14,7 @@ gui/theme_qt.py — Aurora DE 融合主题引擎（PySide6/Qt6 版）
 公共 API（供 main_qt.py / components_qt.py / 未来的 LingmoDE 组件复用）::
 
     theme = get_theme(mode="dark", accent="cosmic-purple")
-    theme.values                 # dict[str, str] hex 色（Tkinter 风格兼容）
+    theme.values                 # dict[str, str] hex 色
     theme.color("accent")        # QColor（绘制/图标用）
     theme.palette()              # QPalette（替代旧私有 _palette）
     theme.stylesheet()           # 完整控件样式表
@@ -464,7 +464,7 @@ class QtTheme:
 
     @property
     def values(self) -> dict[str, str]:
-        """返回主题值字典（hex 字符串），兼容 Tkinter 风格访问。"""
+        """返回主题值字典（hex 字符串）。"""
         t = self._tokens
         return {
             "bg": t.bg,

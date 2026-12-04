@@ -16,6 +16,8 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 
+from .sysfsutil import read_sysfs as _read_file  # 公共 sysfs 读取（审计收敛）
+
 
 @dataclass
 class DiskHealth:
@@ -78,15 +80,6 @@ class DiskHealthReport:
         if self.has_warning:
             lines.append("⚠ 存在健康警告的磁盘，建议检查后再安装")
         return "\n".join(lines)
-
-
-def _read_file(path: str) -> str:
-    """安全读取文件内容。"""
-    try:
-        with open(path, "r", encoding="utf-8", errors="replace") as f:
-            return f.read().strip()
-    except OSError:
-        return ""
 
 
 def check_disk(device: str) -> DiskHealth:
