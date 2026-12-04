@@ -160,13 +160,35 @@ fi
 
 # 最终确认
 if [[ ! -b "$PART_NODE1" ]] || [[ ! -b "$PART_NODE2" ]]; then
+    # mknod 兜底：内核已注册分区但 udev 未创建设备节点时手动创建
+    echo "  尝试 mknod 手动创建设备节点..."
+    if [[ -b "$USB" ]]; then
+        MAJOR_HEX=$(stat -c %t "$USB" 2>/dev/null)
+        MINOR_HEX=$(stat -c %T "$USB" 2>/dev/null)
+        if [[ -n "$MAJOR_HEX" ]] && [[ -n "$MINOR_HEX" ]]; then
+            MAJOR_DEC=$(printf "%d" "0x$MAJOR_HEX")
+            MINOR_DEC=$(printf "%d" "0x$MINOR_HEX")
+            sudo mknod "${USB}1" b "$MAJOR_DEC" $((MINOR_DEC + 1)) 2>/dev/null
+            sudo mknod "${USB}2" b "$MAJOR_DEC" $((MINOR_DEC + 2)) 2>/dev/null
+            sleep 1
+            PART_NODE1="${USB}1"
+            PART_NODE2="${USB}2"
+            if [[ -b "$PART_NODE1" ]] && [[ -b "$PART_NODE2" ]]; then
+                echo "  ✓ mknod 创建设备节点成功"
+            fi
+        fi
+    fi
+fi
+
+if [[ ! -b "$PART_NODE1" ]] || [[ ! -b "$PART_NODE2" ]]; then
     echo "  ✗ 分区设备节点未出现: ${USB}1 ${USB}2"
+    echo "  ⚠ 如果 $USB 是系统盘（有挂载分区），内核会拒绝重读分区表"
+    echo "  请用 lsblk 确认 U 盘设备名（可能不是 /dev/sda）"
     echo "  手动执行以下命令后重试:"
     echo "    sudo partprobe $USB"
     echo "    sudo blockdev --rereadpt $USB"
     echo "    sudo kpartx -a $USB"
     echo "    lsblk $USB"
-    echo "  或: sudo sgdisk -p $USB （查看分区表）"
     exit 1
 fi
 echo "  ✓ 分区表已刷新，设备节点已就绪"
