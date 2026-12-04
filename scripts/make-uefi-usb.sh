@@ -96,6 +96,13 @@ done
 # 创建 GPT 分区表
 echo "创建 GPT 分区表..."
 gpt_zap
+# 验证分区表是否写入
+GPT_CHECK=$(sudo parted -s "$USB" print 2>&1)
+if echo "$GPT_CHECK" | grep -qi "error\|unrecognised\|unrecognized"; then
+    echo "  ✗ parted 报告错误:"
+    echo "$GPT_CHECK" | head -5
+    exit 1
+fi
 echo "  ✓ GPT 分区表已创建"
 
 # EFI 分区（100MB FAT32, type EF00）
@@ -104,12 +111,20 @@ gpt_efi_part
 # 数据分区（剩余空间 ext4）
 echo "创建数据分区 (ext4)..."
 gpt_data_part
+# 验证分区是否写入
+PART_CHECK=$(sudo parted -s "$USB" print 2>&1)
+echo "  分区表内容:"
+echo "$PART_CHECK" | grep -E "Number|sda1|sda2|EFI|YUCHEN" || echo "  (无法解析分区表)"
+# parted 设置 EFI boot flag（等价 sgdisk -t 1:EF00）
+sudo parted -s "$USB" set 1 boot on 2>/dev/null || true
 
 # 刷新内核分区表（parted 创建后内核可能没感知到新分区，必须在 mkfs 之前）
 echo "刷新内核分区表..."
 for i in 1 2 3; do
     sudo partprobe "$USB" 2>/dev/null
     sudo blockdev --rereadpt "$USB" 2>/dev/null
+    # hdparm -z 是另一种刷新方式
+    sudo hdparm -z "$USB" 2>/dev/null || true
     sleep 1
     if [[ -b "${USB}1" ]] && [[ -b "${USB}2" ]]; then
         break
