@@ -101,6 +101,8 @@ echo "  ✓ GPT 分区表已创建"
 # EFI 分区（100MB FAT32, type EF00）
 echo "创建 EFI 分区 (100MB FAT32)..."
 gpt_efi_part
+# parted 设置 EFI boot flag（等价 sgdisk -t 1:EF00）
+sudo parted -s "$USB" set 1 boot on 2>/dev/null || true
 sudo mkfs.vfat -F 32 -n "YUCHEN EFI" "${USB}1"
 echo "  ✓ EFI 分区已格式化"
 
@@ -110,10 +112,21 @@ gpt_data_part
 sudo mkfs.ext4 -L "YUCHEN" "${USB}2"
 echo "  ✓ 数据分区已格式化"
 
+# 刷新内核分区表（parted 创建后内核可能没感知到新分区）
+echo "刷新内核分区表..."
+sudo partprobe "$USB" 2>/dev/null || sudo blockdev --rereadpt "$USB" 2>/dev/null || true
+sleep 1
+echo "  ✓ 分区表已刷新"
+
 # 挂载 EFI 分区
 EFI_MNT="/tmp/yuchen_efi"
 sudo mkdir -p "$EFI_MNT"
-sudo mount "${USB}1" "$EFI_MNT"
+if ! sudo mount "${USB}1" "$EFI_MNT" 2>/dev/null; then
+    echo "  ✗ EFI 分区挂载失败"
+    echo "  检查: lsblk $USB* 确认分区存在"
+    echo "  手动: sudo mount ${USB}1 $EFI_MNT"
+    exit 1
+fi
 echo "  ✓ EFI 分区已挂载"
 
 # 写入 EFI 引导器
@@ -161,7 +174,12 @@ sudo umount "$EFI_MNT"
 # 挂载数据分区，复制 ISO 内容
 DATA_MNT="/tmp/yuchen_data"
 sudo mkdir -p "$DATA_MNT"
-sudo mount "${USB}2" "$DATA_MNT"
+if ! sudo mount "${USB}2" "$DATA_MNT" 2>/dev/null; then
+    echo "  ✗ 数据分区挂载失败"
+    echo "  检查: lsblk $USB* 确认分区存在"
+    sudo umount "$EFI_MNT" 2>/dev/null || true
+    exit 1
+fi
 echo "  ✓ 数据分区已挂载"
 
 echo "复制 ISO 内容到数据分区..."
