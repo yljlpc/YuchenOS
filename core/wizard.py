@@ -199,6 +199,7 @@ class Wizard:
             dry_run=not self.allow_write,
             root_fs=self.root_fs, encrypted=self.use_luks,
             use_lvm=self.use_lvm,
+            mount_table=self.plan.mount_table,
         )
         install.execute(self.ip, allow_write=self.allow_write)
         self.install_log.extend(self.ip.log)

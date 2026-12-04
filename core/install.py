@@ -183,6 +183,7 @@ class InstallPlan:
     user_password: str = ""         # 用户密码（参照 deepin v25 密码强度检查）
     root_fs: str = "ext4"     # ext4 | btrfs
     use_lvm: bool = False    # LVM 灵活扩容（参照 deepin v25）
+    mount_table: dict = field(default_factory=dict)  # 分区挂载表（供 fstab 生成）
     dry_run: bool = True
     actions: list = field(default_factory=list)
     log: list = field(default_factory=list)
@@ -319,8 +320,23 @@ def _config_cmds(plan: InstallPlan) -> list[str]:
             f"echo '{plan.target_root} encrypted_root none luks' "
             f">> {mnt}/etc/crypttab"
         )
-        # 重建 initramfs 以纳入 crypttab
-        cmds.append(f"chroot {mnt} update-initramfs -u")
+
+    # 写入 fstab（参照 LingmoOS fstab 模块）
+    cmds.append("# 写入 /etc/fstab（参照 LingmoOS fstab 模块）")
+    for dev, mount in plan.mount_table.items():
+        if mount in ("[SWAP]", ""):
+            continue
+        fs_type = "vfat" if mount == "/boot/efi" else plan.root_fs
+        cmds.append(
+            f"echo '{dev} {mount} {fs_type} defaults 0 2' "
+            f">> {mnt}/etc/fstab"
+        )
+
+    # 重建 initramfs（参照 LingmoOS initcpiocfg + initcpio）
+    cmds.append(f"chroot {mnt} update-initramfs -u")
+
+    # 设置硬件时钟（参照 LingmoOS hwclock 模块）
+    cmds.append(f"chroot {mnt} hwclock --systohc")
 
     # 安装后清理 Live 环境残留（参照 LingmoOS 安装后清理）
     cmds.append("# 清理 Live 环境残留配置（参照 LingmoOS）")
@@ -340,7 +356,8 @@ def build_plan(target_root: str, target_efi: str = "",
                dry_run: bool = True, root_fs: str = "ext4",
                target_rootfs_dir: str = "",
                encrypted: bool = False,
-               use_lvm: bool = False) -> InstallPlan:
+               use_lvm: bool = False,
+               mount_table: dict = None) -> InstallPlan:
     """Build InstallPlan from target paths and source rootfs.
 
 Runs ABI preflight (libcabi) and Wayland/musl readiness check before writing commands.
@@ -351,6 +368,7 @@ dry_run=True returns command list without executing; allow_write=False prevents 
         source_rootfs=source_rootfs, boot_mode=boot_mode,
         first_user=first_user, user_password=user_password, root_fs=root_fs, dry_run=dry_run,
         encrypted=encrypted, use_lvm=use_lvm,
+        mount_table=mount_table or {},
     )
     # 写盘前的双预检 —— 这是拦住「装完才炸」的唯一时机
     if source_rootfs:

@@ -194,7 +194,7 @@ def test_crypttab_entry_generated():
 
 
 def test_plaintext_no_crypttab():
-    """明文安装不应生成 crypttab 条目。"""
+    """明文安装不应生成 crypttab 条目，但 initramfs 仍无条件重建（参照 LingmoOS）。"""
     plan = InstallPlan(
         target_root="/dev/sdb2",
         encrypted=False,
@@ -203,8 +203,9 @@ def test_plaintext_no_crypttab():
     config = _config_cmds(plan)
     assert not any("crypttab" in c for c in config), \
         f"明文安装不应有 crypttab，got: {config}"
-    assert not any("update-initramfs" in c for c in config), \
-        f"明文安装不应重建 initramfs，got: {config}"
+    # initramfs 无条件重建（参照 LingmoOS initcpiocfg + initcpio）
+    assert any("update-initramfs" in c for c in config), \
+        f"明文安装也应重建 initramfs，got: {config}"
     print("✓ test_plaintext_no_crypttab passed")
 
 
