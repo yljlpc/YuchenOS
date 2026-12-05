@@ -87,10 +87,14 @@ gpt_data_part() {
     sudo parted -s "$USB" mkpart YUCHEN ext4 101MiB 100% 2>&1
 }
 
-# 卸载所有挂载点
+# 卸载所有挂载点（含桌面环境 udisks2 自动挂载的 /run/media 路径）
 echo "卸载挂载点..."
 for part in ${USB}1 ${USB}2 ${USB}3; do
     sudo umount "$part" 2>/dev/null || true
+done
+# udisks2 自动挂载路径（桌面环境会抢挂新分区）
+for mp in /run/media/*/* /run/media/*; do
+    [[ -d "$mp" ]] && sudo umount "$mp" 2>/dev/null || true
 done
 
 # 创建 GPT 分区表
@@ -221,6 +225,14 @@ if [[ -n "$GRUB_EFI" && -f "$GRUB_EFI" ]]; then
     sudo cp "$GRUB_EFI" "$EFI_MNT/EFI/BOOT/BOOTX64.EFI"
     sudo cp "$GRUB_EFI" "$EFI_MNT/EFI/YUCHENOS/grubx64.efi"
     echo "  ✓ EFI 引导器已写入 (grubx64.efi)"
+    # 复制 GRUB 模块到 grubx64.efi 编译时查找路径（/EFI/openkylin/x86_64-efi/）
+    # 否则 GRUB 启动后 insmod 找不到 .mod 文件，停在 grub> 提示符
+    GRUB_MOD_SRC="/usr/lib/grub/x86_64-efi"
+    if [[ -d "$GRUB_MOD_SRC" ]]; then
+        sudo mkdir -p "$EFI_MNT/EFI/openkylin"
+        sudo cp -r "$GRUB_MOD_SRC" "$EFI_MNT/EFI/openkylin/"
+        echo "  ✓ GRUB 模块已复制到 /EFI/openkylin/x86_64-efi/"
+    fi
 else
     echo "  ⚠ grubx64.efi 未找到，从 ISO 提取..."
     sudo xorriso -osirrox on -indev "$ISO" -extract /boot/grub/efi.img /tmp/yuchen_iso_efi.img 2>/dev/null
@@ -230,14 +242,15 @@ else
     fi
 fi
 
-# 写入 GRUB 配置（EFI 分区根目录，grubx64.efi 默认从这里读）
-sudo tee "$EFI_MNT/grub.cfg" > /dev/null <<'GRUBEOF'
-set default=0
+# 写入 GRUB 配置
+# 注意：GRUB 的 ext2 驱动兼容 ext4（系统 GRUB 无 ext4.mod，用 ext2）
+# 同时写三处：/grub/（GRUB 默认查找）、根目录、/EFI/BOOT/（部分固件）
+GRUB_CFG='set default=0
 set timeout=10
 insmod gzio
 insmod iso9660
 insmod part_gpt
-insmod ext4
+insmod ext2
 insmod search
 
 search --file --set=root /boot/bzImage
@@ -250,9 +263,12 @@ menuentry "YuchenOS 安装器 (Live)" {
 menuentry "YuchenOS 救援模式 (rescue shell)" {
     linux /boot/bzImage console=tty0 console=ttyS0,115200n8 rdinit=/bin/sh root=live:/yuchen/rootfs.img
     initrd /boot/initramfs.cpio.zst
-}
-GRUBEOF
-echo "  ✓ GRUB 配置已写入"
+}'
+sudo mkdir -p "$EFI_MNT/grub" "$EFI_MNT/EFI/BOOT"
+echo "$GRUB_CFG" | sudo tee "$EFI_MNT/grub/grub.cfg" > /dev/null
+echo "$GRUB_CFG" | sudo tee "$EFI_MNT/grub.cfg" > /dev/null
+echo "$GRUB_CFG" | sudo tee "$EFI_MNT/EFI/BOOT/grub.cfg" > /dev/null
+echo "  ✓ GRUB 配置已写入 (/grub/ + 根目录 + /EFI/BOOT/)"
 
 sudo umount "$EFI_MNT"
 
