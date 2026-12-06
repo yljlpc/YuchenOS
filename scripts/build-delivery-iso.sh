@@ -143,6 +143,13 @@ done
 
 # --- 2c. PySide6 + Qt6（仅 GUI 模式）---
 if [[ "$SKIP_GUI" != "1" ]]; then
+  if ! python3 -c 'import PySide6' 2>/dev/null; then
+    say "  [--] PySide6 未安装，自动降级为 CLI 模式"
+    say "  如需 GUI: sudo apt-get install -y python3-pyside6.qtwidgets python3-pyside6.qtsvg"
+    SKIP_GUI=1
+  fi
+fi
+if [[ "$SKIP_GUI" != "1" ]]; then
   PYSIDE6_SRC="$(python3 -c 'import PySide6; print(PySide6.__path__[0])')"
   SHIBOKEN_SRC="$(python3 -c 'import shiboken6; print(shiboken6.__path__[0])')"
 
