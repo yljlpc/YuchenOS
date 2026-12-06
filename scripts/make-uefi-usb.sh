@@ -264,11 +264,12 @@ menuentry "YuchenOS 救援模式 (rescue shell)" {
     linux /boot/bzImage console=tty0 console=ttyS0,115200n8 rdinit=/bin/sh root=live:/yuchen/rootfs.img
     initrd /boot/initramfs.cpio.zst
 }'
-sudo mkdir -p "$EFI_MNT/grub" "$EFI_MNT/EFI/BOOT"
+sudo mkdir -p "$EFI_MNT/grub" "$EFI_MNT/EFI/BOOT" "$EFI_MNT/EFI/openkylin"
 echo "$GRUB_CFG" | sudo tee "$EFI_MNT/grub/grub.cfg" > /dev/null
 echo "$GRUB_CFG" | sudo tee "$EFI_MNT/grub.cfg" > /dev/null
 echo "$GRUB_CFG" | sudo tee "$EFI_MNT/EFI/BOOT/grub.cfg" > /dev/null
-echo "  ✓ GRUB 配置已写入 (/grub/ + 根目录 + /EFI/BOOT/)"
+echo "$GRUB_CFG" | sudo tee "$EFI_MNT/EFI/openkylin/grub.cfg" > /dev/null
+echo "  ✓ GRUB 配置已写入 (/grub/ + 根目录 + /EFI/BOOT/ + /EFI/openkylin/)"
 
 sudo umount "$EFI_MNT"
 
